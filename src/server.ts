@@ -30,8 +30,10 @@ const app = express();
 app.set('trust proxy', 'loopback');
 app.use(compression());
 const angularApp = new AngularNodeAppEngine({
-  // TODO: This is a security-sensitive option. Remove if not needed. For more information, see https://angular.dev/best-practices/security#configuring-trusted-proxy-headers
-  trustProxyHeaders: ['x-forwarded-host', 'x-forwarded-proto'],
+  // Only nginx on this host reaches us, and it sets every X-Forwarded-* header it sends
+  // (snippets/proxy-headers.conf). Listing them all stops Angular stripping them with a
+  // console.warn on every request. See https://angular.dev/best-practices/security#configuring-trusted-proxy-headers
+  trustProxyHeaders: ['x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'x-forwarded-for'],
 });
 const serverDistFolder = dirname(fileURLToPath(import.meta.url));
 const browserDistFolder = resolve(serverDistFolder, '../browser');
