@@ -27,12 +27,12 @@ const STOCK_ITEMS = shopItemsConfig.SHOP_ITEMS;
 const SHIPPING_OPTIONS = shippingOptionsConfig.SHIPPING_OPTIONS;
 const EMAIL_CONFIG = {
   service: 'gmail', 
-  host: "stmp.gmail.com",
-  port: 587,
   auth: {
     user: 'hello@snorkelology.co.uk',
     pass: process.env['GMAIL_APP_PASSWD'] // app password for gordon@snorkelology.co.uk account through google workspace
   },
+
+  
 }
 const PAYPAL_ALERT_RECIPIENT = process.env['PAYPAL_ALERT_EMAIL_TO'] || 'orders@snorkelology.co.uk';
 const SHOP_SETTINGS_FILTER = { __type: 'shop-settings' };
