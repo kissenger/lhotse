@@ -8,11 +8,11 @@ import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { AngularNodeAppEngine, isMainModule, createNodeRequestHandler, writeResponseToNodeResponse } from '@angular/ssr/node';
 import mongoose from 'mongoose';
-import FeatureModel from '../schema/feature';
 import { shop } from './server-shop';
 import { auth, requireAdmin, verifyToken } from './server-auth';
 import { article, getArticlePageData, getPublishedPostBySlugForSeo, getPublishedPostCardsData, getPublishedPostsForSeo } from './server-article';
-import { getMapFeatureCollectionData, getPlacesForSeo, getPlacesForSeoWithRouteMeta, map } from './server-map';
+import { getPlacesForSeo, getPlacesForSeoWithRouteMeta, map } from './server-map';
+import { contentStore, startContentStore } from './server-content-store';
 import { organisations } from './server-organisations';
 import { injectSeoPayloadIntoHtml, upsertMetaTag, type SeoMetaTag, type SeoPayload } from './server-seo-injection';
 import { environment } from './environments/environment';
@@ -343,7 +343,18 @@ app.use('/api', (req, res, next) => {
   }
   next();
 });
-app.use('/api', async (_req, res, next) => {
+// Public reads the content store can answer from memory (see server-content-store.ts).
+const CONTENT_STORE_API_PREFIXES = [
+  '/api/article/get-published-posts/',
+  '/api/article/get-post-by-slug/',
+  '/api/article/get-last-and-next-slugs/',
+  '/api/sites/get-sites/',
+];
+app.use('/api', async (req, res, next) => {
+  // Content the store already holds is served without waiting for the DB, even while it is down.
+  const fromStore = req.method === 'GET' && contentStore.isWarm
+    && CONTENT_STORE_API_PREFIXES.some((prefix) => req.originalUrl.startsWith(prefix));
+  if (isDbReady() || fromStore) return next();
   if (await waitForDb(DB_WAIT_MS)) return next();
   res.set('Retry-After', '30').set('Cache-Control', 'no-store')
      .status(503).json({ error: 'Service temporarily unavailable' });
@@ -550,17 +561,23 @@ async function loadSsrData<T>(label: string, load: () => Promise<T>): Promise<T 
   - publishedPosts: the post cards, for the home page and the articles list
   - mapFeatures: the map's sites and organisations, for /map pages (the page sends
     only the link lists built from them to the browser, not the whole collection)
-  Undefined (the page then renders a loading state and the browser fetches, as before)
-  for previews, when the DB is down, or when the lookup is slow or fails.
+  The data comes from the content store, so it is usually in memory, and still there while the DB
+  is down. Undefined (the page then renders a loading state and the browser fetches, as before)
+  for previews, when there is neither stored data nor a DB, or when the lookup is slow or fails.
 */
 async function getRenderContext(req: express.Request): Promise<Record<string, unknown> | undefined> {
-  if (req.method !== 'GET' || 'preview' in req.query || !isDbReady()) {
+  if (req.method !== 'GET' || 'preview' in req.query) {
     return undefined;
   }
 
   if (MAP_PATHS.test(req.path)) {
-    const mapFeatures = await loadSsrData('map features', getMapFeatureCollectionData);
+    if (!isDbReady() && !contentStore.hasMapFeatures) return undefined;
+    const mapFeatures = await loadSsrData('map features', () => contentStore.getMapFeatureCollection());
     return mapFeatures ? { mapFeatures } : undefined;
+  }
+
+  if (!isDbReady() && !contentStore.hasArticles) {
+    return undefined;
   }
 
   if (POST_LIST_PATHS.test(req.path)) {
@@ -661,6 +678,8 @@ async function startServer(): Promise<void> {
     void ensureInitialConnect()
       .then(() => refreshSeoCache())
       .catch(() => {});
+    // Keep articles and map data in memory; any change to them also refreshes the SEO/route cache.
+    startContentStore(() => scheduleSeoCacheRefresh());
   });
 }
 
@@ -1522,13 +1541,10 @@ type MapSiteListEntry = {
 };
 
 async function getMapSiteListEntries(filters: { country?: string; county?: string; limit: number }): Promise<MapSiteListEntry[]> {
-  const sites = await FeatureModel.find(
-    {
-      showOnMap: 'Production',
-      'properties.featureType': 'Snorkelling Site'
-    },
-    { location: 1, properties: 1 }
-  ).lean();
+  // Published sites from the content store; without them the page just goes without the list.
+  const collection = await contentStore.getMapFeatureCollection().catch(() => null);
+  const sites = (collection?.features ?? [])
+    .filter((feature: any) => feature?.properties?.featureType === 'Snorkelling Site');
 
   return (sites as any[])
     .map((site: any) => {

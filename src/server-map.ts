@@ -4,6 +4,7 @@ import { OrganisationModel } from '../schema/organisations';
 import CountyDescriptionModel from '../schema/county-description';
 import CountryDescriptionModel from '../schema/country-description';
 import { requireAdmin, verifyToken } from './server-auth';
+import { contentStore } from './server-content-store';
 import { buildMapPath, getCountrySlugFromRegion, getCountyDisplayName, getCountyMatchSlugs, getCountySlugFromLocation, normaliseCountrySegment, normaliseCountySegment, normaliseCountySlug, normaliseSiteSegment, slugifyMapSegment } from './app/shared/map-paths';
 import { firstNonEmpty, hasCoordinatePair, hasNonEmptyStringArray, isNonEmptyString } from './app/shared/utils/value-guards';
 import 'dotenv/config';
@@ -232,7 +233,7 @@ async function getMapFeatureCollectionData() {
 }
 
 map.get('/api/sites/get-sites/*', withInternalError(async (_req, res) => {
-  res.status(200).json(await getMapFeatureCollection());
+  res.status(200).json(await contentStore.getMapFeatureCollection());
 }));
 
 map.get('/api/organisations/get-organisations/*', withInternalError(async (_req, res) => {

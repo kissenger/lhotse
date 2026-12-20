@@ -6,6 +6,8 @@ import ArticleModel from '../schema/article';
 import ArticleLikeModel from '../schema/article-like';
 import { ArticleError } from './server';
 import { requireAdmin, verifyToken } from './server-auth'
+import { contentStore } from './server-content-store';
+import mongoose from 'mongoose';
 import 'dotenv/config';
 
 const article = express();
@@ -142,29 +144,20 @@ article.get('/api/article/get-all-slugs/', async (_req, res) => {
   });
 
 /*
-  Card data for all published posts (articles list, home page previews).
+  Card data for all published posts (articles list, home page previews), from the content store.
   Bodies (intro, sections, conclusion) are left out: fetch one post with get-post-by-slug.
+  The card fields are listed in server-content-store.ts (CARD_FIELDS, CARD_REVIEW_FIELDS).
   Returns: Array<Partial<ArticlePost>>
 */
-const PUBLISHED_POST_CARD_FIELDS = {
-  slug: 1, title: 1, subtitle: 1, imgFname: 1, imgAlt: 1, author: 1, keywords: 1, type: 1,
-  articleSection: 1, likes: 1, publishedAt: 1, updatedAt: 1, createdAt: 1,
-  'review.reviewKind': 1, 'review.ratingValue': 1, 'review.ratingScale': 1, 'review.ratingCategories': 1,
-};
 
-async function getPublishedPostCards() {
-  return ArticleModel.find({ publishedAt: { $ne: null } }, PUBLISHED_POST_CARD_FIELDS).sort({"publishedAt": "descending"}).lean();
-}
-
-/** Published-post cards as plain JSON (what get-published-posts returns), for server-side rendering. */
+/** Published-post cards as plain JSON (what get-published-posts returns), from the content store. */
 async function getPublishedPostCardsData() {
-  return JSON.parse(JSON.stringify(await getPublishedPostCards()));
+  return contentStore.getPublishedPostCards();
 }
 
 article.get('/api/article/get-published-posts/', async (_req, res) => {
   try {
-    const result = await getPublishedPostCards();
-    res.status(200).json(result);
+    res.status(200).json(await contentStore.getPublishedPostCards());
   } catch (error: any) { 
     sendInternalServerError(res);
   }
@@ -177,8 +170,7 @@ article.get('/api/article/get-published-posts/', async (_req, res) => {
 article.get('/api/article/get-post-by-slug/:slug', async (req, res) => {
 
   try {
-    const slug = req.params['slug'];
-    const article = await ArticleModel.findOne({ slug, publishedAt: { $ne: null } }).lean();
+    const article = await getPublishedPost(req.params['slug']);
     if (!article) {
       throw new ArticleError('Not Found');
     }
@@ -213,7 +205,7 @@ article.get('/api/article/get-last-and-next-slugs/:slug', async (req, res) => {
 
   try {
 
-    const adjacent = findAdjacentSlugs(await getSlugs(true), req.params['slug']);
+    const adjacent = await getAdjacentSlugs(req.params['slug']);
     if (!adjacent) {
       throw new ArticleError('Error finding next or last slug');
     }
@@ -351,19 +343,52 @@ function findAdjacentSlugs(listOfSlugs: Array<{ slug: string; title?: string }>,
   Returns null when there is no published post with that slug.
 */
 async function getArticlePageData(slug: string) {
-  const [post, listOfSlugs] = await Promise.all([
-    ArticleModel.findOne({ slug, publishedAt: { $ne: null } }).lean(),
-    getSlugs(true).catch(() => [] as Array<{ slug: string; title?: string }>),
+  const [post, adjacent] = await Promise.all([
+    getPublishedPost(slug),
+    getAdjacentSlugs(slug).catch(() => null),
   ]);
   if (!post) {
     return null;
   }
-  const adjacent = findAdjacentSlugs(listOfSlugs, slug) ?? { lastSlug: '', nextSlug: '', lastTitle: '', nextTitle: '' };
-  // Round-trip through JSON so ids and dates match what the browser gets from the API.
-  return JSON.parse(JSON.stringify({ slug, article: post, ...adjacent }));
+  return { slug, article: post, ...(adjacent ?? { lastSlug: '', nextSlug: '', lastTitle: '', nextTitle: '' }) };
+}
+
+/*
+  A published post as plain JSON, from the content store; a post the store does not have yet
+  (say, published a moment ago) is looked up in the database instead. Null if not published.
+*/
+async function getPublishedPost(slug: string): Promise<any | null> {
+  const stored = await contentStore.getPublishedPost(slug).catch(() => undefined);
+  if (stored) {
+    return stored;
+  }
+  if (mongoose.connection.readyState !== 1 && contentStore.hasArticles) {
+    return null;
+  }
+  const post = await ArticleModel.findOne({ slug, publishedAt: { $ne: null } }).lean();
+  return post ? JSON.parse(JSON.stringify(post)) : null;
+}
+
+/** Previous/next links for a published slug, from the content store, else the database. */
+async function getAdjacentSlugs(slug: string): Promise<AdjacentSlugs | null> {
+  const stored = findAdjacentSlugs(await contentStore.getPublishedSlugs().catch(() => []), slug);
+  if (stored) {
+    return stored;
+  }
+  if (mongoose.connection.readyState !== 1 && contentStore.hasArticles) {
+    return null;
+  }
+  return findAdjacentSlugs(await getSlugs(true), slug);
 }
 
 async function getPublishedPostBySlugForSeo(slug: string) {
+  const stored = await contentStore.getPublishedPost(slug).catch(() => undefined);
+  if (stored) {
+    return stored;
+  }
+  if (mongoose.connection.readyState !== 1) {
+    return null;
+  }
   const post = await ArticleModel.findOne(
     { publishedAt: { $ne: null }, slug },
     { title: 1, subtitle: 1, intro: 1, imgFname: 1, createdAt: 1, updatedAt: 1, publishedAt: 1, keywords: 1, sections: 1, type: 1, slug: 1, author: 1, review: 1, articleSection: 1 }
