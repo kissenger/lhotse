@@ -115,7 +115,8 @@ wait_for_pm2_online() {
 
   while [[ "${attempt}" -le "${max_attempts}" ]]; do
     local status_line
-    status_line=$(pm2 describe "${app_name}" 2>/dev/null | grep -E 'status\\s+')
+    # '|| true': under set -euo pipefail a grep miss would otherwise end the script silently.
+    status_line=$(pm2 describe "${app_name}" 2>/dev/null | grep -E 'status[[:space:]]+' || true)
     log "PM2 status line: $status_line"
     if echo "$status_line" | grep -Eq 'online|running'; then
       log "PM2 process ${app_name} is online/running"
