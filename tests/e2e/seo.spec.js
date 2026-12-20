@@ -45,13 +45,13 @@ test.describe('home page (/home)', () => {
   // --- title & description ---
 
   test('title is correct', async ({ page }) => {
-    await expect(page).toHaveTitle('Snorkelling in Britain - Map, Articles & Book | Snorkelology');
+    await expect(page).toHaveTitle('Snorkelling in Britain: Map, Guides & Book | Snorkelology');
   });
 
   test('meta description is correct', async ({ page }) => {
     await expect(page.locator('meta[name="description"]')).toHaveAttribute(
       'content',
-      'Snorkelology \u2014 your guide to the best snorkelling in Britain. Explore our interactive snorkelling map, browse articles on marine life, gear and safety, and buy Snorkelling Britain: 100 Marine Adventures.'
+      'Plan better UK snorkelling trips with Snorkelology: explore our interactive Britain map, read practical guides on safety, gear and marine life, and discover Snorkelling Britain: 100 Marine Adventures.'
     );
   });
 
@@ -245,7 +245,7 @@ test.describe('/map page', () => {
   });
 
   test('title is correct', async ({ page }) => {
-    await expect(page).toHaveTitle('Interactive Snorkelling Map of Britain \u2014 100+ Sites | Snorkelology');
+    await expect(page).toHaveTitle('Interactive UK Snorkelling Map (100+ Sites) | Snorkelology');
   });
 
   test('canonical points to /map', async ({ page }) => {
@@ -330,7 +330,7 @@ test.describe('/articles index page', () => {
   });
 
   test('title is correct', async ({ page }) => {
-    await expect(page).toHaveTitle('British Snorkelling Articles \u2014 Snorkelology');
+    await expect(page).toHaveTitle('UK Snorkelling Articles: Safety, Gear, Marine Life | Snorkelology');
   });
 
   test('meta description is non-empty', async ({ page }) => {
@@ -458,7 +458,7 @@ test.describe('/map/england/cornwall', () => {
   });
 
   test('title is correct for Cornwall', async ({ page }) => {
-    await expect(page).toHaveTitle('Snorkelling Sites in Cornwall & the Isles of Scilly | Snorkelology');
+    await expect(page).toHaveTitle('Snorkelling in Cornwall & the Isles of Scilly: Best Sites & Conditions | Snorkelology');
   });
 
   test('meta description mentions Cornwall', async ({ page }) => {
@@ -503,7 +503,7 @@ test.describe('/map/england', () => {
   });
 
   test('title is correct for England', async ({ page }) => {
-    await expect(page).toHaveTitle('Snorkelling Sites in England | Snorkelology');
+    await expect(page).toHaveTitle('Best Snorkelling Sites in England | Snorkelology Map');
   });
 
   test('meta description mentions England', async ({ page }) => {
@@ -607,7 +607,7 @@ test.describe('/ai-transparency', () => {
   });
 
   test('title is correct', async ({ page }) => {
-    await expect(page).toHaveTitle('AI Transparency | Snorkelology');
+    await expect(page).toHaveTitle('AI Transparency Policy | Snorkelology');
   });
 
   test('meta description mentions AI', async ({ page }) => {
