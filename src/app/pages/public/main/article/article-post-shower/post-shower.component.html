@@ -11,8 +11,7 @@
     </div>
   </div>
 } @else {
-@defer (when isReadyToLoad) {
-
+  <!-- Rendered on the server too (no @defer), so crawlers and the first paint get the article and hero image. -->
   <main [class.preview-article-page]="isPreview">
     @if (isPreview) {
       <div class="draft-preview-banner" [class.draft-preview-banner--admin-offset]="isAdminHost">
@@ -33,11 +32,11 @@
           <div class="below-title-text">
             <div class="article-meta-row">
               @if (post.publishedAt) {
-                <span>Published {{post.publishedAt | date : 'MMM YYYY'}}</span>
+                <span>Published {{post.publishedAt | date : 'MMM yyyy'}}</span>
               }
               @if (showUpdatedAt) {
                 <span class="meta-sep">·</span>
-                <span>Updated {{post.updatedAt | date : 'MMM YYYY'}}</span>
+                <span>Updated {{post.updatedAt | date : 'MMM yyyy'}}</span>
               }
               <span class="meta-sep">·</span>
               <span>{{post.author || 'Snorkelology'}}</span>
@@ -160,7 +159,6 @@
         </section>
       }
 
-      @defer (on idle; prefetch on viewport) {
         @if (post.sections.length > 0) {
           @if (showContents) {
             <section class="anchor contents-section" id="contents">
@@ -291,14 +289,8 @@
             <a [routerLink]="'/articles/' + nextSlug" class="nav-footer-next suppress-external-link"><span class="nav-footer-dir">Next →</span><span class="nav-footer-title">{{nextTitle}}</span></a>
           </nav>
         }
-      } @placeholder {
-        <div class="deferred-loading-block deferred-loading-block--inline" aria-live="polite" aria-busy="true" aria-label="Loading remaining article content">
-          <div class="deferred-loading-spinner"></div>
-        </div>
-      }
 
       </div>
     </div>
   </main>
-}
 }

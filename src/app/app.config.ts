@@ -4,7 +4,7 @@ import { Observable, of } from 'rxjs';
 import { routes } from './app.routes';
 import { provideClientHydration, withNoIncrementalHydration } from '@angular/platform-browser';
 import { HTTP_INTERCEPTORS, provideHttpClient, withFetch, withInterceptorsFromDi } from '@angular/common/http';
-import { IMAGE_LOADER, ImageLoaderConfig } from '@angular/common';
+import { IMAGE_CONFIG, IMAGE_LOADER, ImageLoaderConfig } from '@angular/common';
 import { environment } from '@environments/environment';
 import { AuthGuard } from './auth.guard';
 import { AdminSubdomainGuard } from './admin-subdomain.guard';
@@ -36,6 +36,11 @@ export const appConfig: ApplicationConfig = {
     ),
     { provide: HTTP_INTERCEPTORS, useClass: TokenInterceptor, multi: true},
     { provide: HTTP_INTERCEPTORS, useClass: HttpErrorInterceptor, multi: true},
+    {
+      // Angular's default widths, but topping out at 2560 (the size of the article photos) instead of 3840.
+      provide: IMAGE_CONFIG,
+      useValue: { breakpoints: [16, 32, 48, 64, 96, 128, 256, 384, 640, 750, 828, 1080, 1200, 1920, 2048, 2560] }
+    },
     {
       provide: IMAGE_LOADER,
       useValue: (config: ImageLoaderConfig) => {

@@ -3,7 +3,7 @@ import { PostShowerComponent } from './post-shower.component';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
 import { ActivatedRoute, Router } from '@angular/router';
 import { HttpService } from '@shared/services/http.service';
-import { PLATFORM_ID } from '@angular/core';
+import { PLATFORM_ID, Provider, REQUEST_CONTEXT, TransferState, makeStateKey } from '@angular/core';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { ArticlePost } from '@shared/types';
 
@@ -24,7 +24,7 @@ function makeArticle(overrides: Partial<ArticlePost> = {}): ArticlePost {
   return p;
 }
 
-function buildComp(platform = 'browser') {
+function buildComp(platform = 'browser', extraProviders: Provider[] = []) {
   const params$ = new Subject<any>();
   const queryParamMap$ = new BehaviorSubject<any>({ has: () => false });
   const mockRoute = {
@@ -48,7 +48,8 @@ function buildComp(platform = 'browser') {
       { provide: ActivatedRoute, useValue: mockRoute },
       { provide: Router, useValue: mockRouter },
       { provide: HttpService, useValue: mockHttp },
-      { provide: PLATFORM_ID, useValue: platform }
+      { provide: PLATFORM_ID, useValue: platform },
+      ...extraProviders
     ]
   });
 
@@ -80,6 +81,57 @@ describe('PostShowerComponent', () => {
     const { comp, mockHttp } = buildComp('server');
     comp.ngOnInit();
     expect(mockHttp.getPostBySlug).not.toHaveBeenCalled();
+  });
+
+  // --- server-rendered article ---
+
+  const ARTICLE_PAGE_STATE = makeStateKey<any>('articlePage');
+  const pageData = (overrides: any = {}) => ({
+    slug: 'test-slug',
+    article: makeArticle({ intro: 'Server intro' }),
+    lastSlug: 'last', nextSlug: 'next', lastTitle: 'Last', nextTitle: 'Next',
+    ...overrides
+  });
+
+  it('renders the article on the server from the request context and passes it to the browser', () => {
+    const data = pageData();
+    const { comp, mockHttp } = buildComp('server', [{ provide: REQUEST_CONTEXT, useValue: { articlePage: data } }]);
+    comp.ngOnInit();
+    expect(comp.loadingState).toBe('success');
+    expect(comp.post.title).toBe('Test Post');
+    expect(comp.nextTitle).toBe('Next');
+    expect(TestBed.inject(TransferState).get(ARTICLE_PAGE_STATE, null)).toEqual(data);
+    expect(mockHttp.getPostBySlug).not.toHaveBeenCalled();
+  });
+
+  it('does not change the server data while rendering it (the browser applies it again)', () => {
+    const data = pageData();
+    const { comp } = buildComp('server', [{ provide: REQUEST_CONTEXT, useValue: { articlePage: data } }]);
+    comp.ngOnInit();
+    expect(data.article.intro).toBe('Server intro');
+    expect(comp.post.intro).toContain('<p');
+  });
+
+  it('ignores server data for a different slug', () => {
+    const { comp } = buildComp('server', [{ provide: REQUEST_CONTEXT, useValue: { articlePage: pageData({ slug: 'other' }) } }]);
+    comp.ngOnInit();
+    expect(comp.loadingState).toBe('loading');
+  });
+
+  it('uses the server data in the browser without fetching, then fetches on navigation', async () => {
+    const { comp, params$, mockHttp } = buildComp('browser');
+    TestBed.inject(TransferState).set(ARTICLE_PAGE_STATE, pageData());
+    comp.ngOnInit();
+    expect(comp.loadingState).toBe('success');
+    expect(comp.post.title).toBe('Test Post');
+
+    params$.next({ slug: 'test-slug' });
+    await new Promise(r => setTimeout(r, 50));
+    expect(mockHttp.getPostBySlug).not.toHaveBeenCalled();
+
+    params$.next({ slug: 'another-slug' });
+    await new Promise(r => setTimeout(r, 50));
+    expect(mockHttp.getPostBySlug).toHaveBeenCalledWith('another-slug', false);
   });
 
   // --- success path ---

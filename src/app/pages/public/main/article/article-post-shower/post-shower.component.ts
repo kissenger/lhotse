@@ -1,7 +1,7 @@
-import { ChangeDetectorRef, Component, Inject, OnDestroy, OnInit, PLATFORM_ID, ChangeDetectionStrategy } from '@angular/core';
+import { ChangeDetectorRef, Component, Inject, OnDestroy, OnInit, PLATFORM_ID, ChangeDetectionStrategy, REQUEST, REQUEST_CONTEXT, TransferState, inject, makeStateKey } from '@angular/core';
 import { HttpService } from '@shared/services/http.service';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Subscription, combineLatest, switchMap, tap } from 'rxjs';
+import { Subscription, combineLatest, filter, switchMap, tap } from 'rxjs';
 import { ArticlePost } from '@shared/types';
 import { CommonModule, NgOptimizedImage, isPlatformBrowser } from '@angular/common';
 import { KebaberPipe } from '@shared/pipes/kebaber.pipe';
@@ -14,6 +14,19 @@ import { DomSanitizer } from '@angular/platform-browser';
 import { buildYouTubeEmbedUrl } from '@shared/utils/youtube-url';
 import { appImageUrl } from '@shared/utils/image-url';
 import { environment } from '@environments/environment';
+
+/** Article plus previous/next links: what get-post-by-slug and get-last-and-next-slugs return together. */
+type ArticlePageData = {
+  slug: string;
+  article: any;
+  lastSlug?: string;
+  nextSlug?: string;
+  lastTitle?: string;
+  nextTitle?: string;
+};
+
+/** Carries the server-fetched article to the browser so it does not fetch it again. */
+const ARTICLE_PAGE_STATE = makeStateKey<ArticlePageData>('articlePage');
 
 @Component({
   selector: 'app-post-shower',
@@ -52,6 +65,11 @@ export class PostShowerComponent implements OnDestroy, OnInit {
   private _hasSeenContentsInViewport: boolean = false;
   private _isBelowContents: boolean = false;
   private _isFooterInViewport: boolean = false;
+  private readonly _hostname: string;
+  private readonly _transferState = inject(TransferState);
+  private readonly _requestContext = inject(REQUEST_CONTEXT, { optional: true }) as { articlePage?: ArticlePageData } | null;
+  /** Slug rendered from server data; its first route emission is skipped instead of refetched. */
+  private _renderedFromServerSlug: string | null = null;
 
   constructor(
     private _http: HttpService,
@@ -71,6 +89,17 @@ export class PostShowerComponent implements OnDestroy, OnInit {
     this.lastTitle = '';
     this.stage = stage;
     this._isBrowser = isPlatformBrowser(platformId);
+    this._hostname = this._isBrowser
+      ? window.location.hostname.toLowerCase()
+      : PostShowerComponent._requestHostname(inject(REQUEST, { optional: true }));
+  }
+
+  private static _requestHostname(request: Request | null): string {
+    try {
+      return request ? new URL(request.url).hostname.toLowerCase() : '';
+    } catch {
+      return '';
+    }
   }
 
   private async _fetchPost(slug: string): Promise<any> {
@@ -174,11 +203,9 @@ export class PostShowerComponent implements OnDestroy, OnInit {
   }
 
   get usePlainSrcImages(): boolean {
-    if (!this._isBrowser) {
-      return false;
-    }
-    const host = window.location.hostname.toLowerCase();
-    return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+    // Uses the request's host on the server too, so server and browser render the same image markup.
+    const host = this._hostname;
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
   }
 
   get isReviewPost(): boolean {
@@ -232,14 +259,41 @@ export class PostShowerComponent implements OnDestroy, OnInit {
   }
 
     ngOnInit() {
-      // Do not block SSR on API calls for article body content; render quickly and hydrate on client.
+      const slug: string = this._route.snapshot.params['slug'];
+      const isPreview = this._route.snapshot.queryParamMap.has('preview');
+
       if (!this._isBrowser) {
+        // Render the article from data the server fetched (see getArticleRenderContext in server.ts).
+        // Without it, render the loading state and let the browser fetch, as before.
+        const data = this._requestContext?.articlePage;
+        if (!isPreview && data?.article && data.slug === slug) {
+          this._transferState.set(ARTICLE_PAGE_STATE, data);
+          this._applyResult(data);
+        }
         return;
       }
 
       this.isAdminHost = window.location.hostname.startsWith('admin.');
+
+      // Same data the server rendered with: apply it before the first render so hydration matches.
+      const transferred = this._transferState.get(ARTICLE_PAGE_STATE, null);
+      if (transferred) {
+        this._transferState.remove(ARTICLE_PAGE_STATE);
+        if (!isPreview && transferred.slug === slug) {
+          this._applyResult(transferred);
+          this._renderedFromServerSlug = slug;
+        }
+      }
+
       this._routeSubs = combineLatest([this._route.params, this._route.queryParamMap])
         .pipe(
+          filter(([params, queryParamMap]) => {
+            const alreadyRendered = this._renderedFromServerSlug !== null
+              && params['slug'] === this._renderedFromServerSlug
+              && !queryParamMap.has('preview');
+            this._renderedFromServerSlug = null;
+            return !alreadyRendered;
+          }),
           tap(([_, queryParamMap]) => {
             this.isPreview = queryParamMap.has('preview');
             this.isReadyToLoad = false;
@@ -264,44 +318,7 @@ export class PostShowerComponent implements OnDestroy, OnInit {
               return;
             }
 
-            this.post = result.article;
-            this.post.review = this._normaliseReviewModel(result.article.review);
-            this.reviewTestingMethodHtml = this._htmler.transform(this.post.review.testingMethod || '');
-            this.reviewPerformanceNotesHtml = this._htmler.transform(this.post.review.performanceNotes || '');
-            this.affiliateDisclosureHtml = this._htmler.transform(this.post.review.affiliateDisclosure || '');
-            this.post.intro = this._htmler.transform(result.article.intro ?? '');
-            this.post.conclusion = this._htmler.transform(result.article.conclusion ?? '');
-            this.post.sections = (result.article.sections ?? []).map((s: any) => ({
-              title: s.title ?? '',
-              content: this._htmler.transform(s.content ?? ''),
-              sectionLevel: s.sectionType === 'cta' || s.sectionType === 'affiliate'
-                ? undefined
-                : (s.sectionLevel === 'subsection' ? 'subsection' : 'section'),
-              imgFname: s.imgFname ?? '',
-              imgAlt: s.imgAlt ?? '',
-              imgCredit: s.imgCredit ?? '',
-              affiliateLabel: s.affiliateLabel ?? '',
-              affiliateUrl: s.affiliateUrl ?? '',
-              videoUrl: !!s.videoUrl ? this.sanitizer.bypassSecurityTrustResourceUrl(buildYouTubeEmbedUrl(s.videoUrl)) : '',
-              videoOrientation: s.videoOrientation ?? 'landscape',
-              sectionType: s.sectionType,
-              ctaLinks: s.ctaLinks
-            }));
-            this.nextSlug = result.nextSlug ?? '';
-            this.lastSlug = result.lastSlug ?? '';
-            this.nextTitle = result.nextTitle ?? '';
-            this.lastTitle = result.lastTitle ?? '';
-            this.isReadyToLoad = true;
-            this.loadingState = 'success';
-            this.likeCount = this.post.likes ?? 0;
-            this.hasLiked = this.likeCount > 0 && this._hasLikedInStorage(this.post.slug);
-            const publishedDate = this.post.publishedAt ? new Date(this.post.publishedAt) : null;
-            const updatedDate = new Date(this.post.updatedAt);
-            this.showUpdatedAt = publishedDate !== null && (
-              updatedDate.getFullYear() !== publishedDate.getFullYear() ||
-              updatedDate.getMonth() !== publishedDate.getMonth()
-            );
-            this._setupContentsObserver();
+            this._applyResult(result);
             this._cdr.detectChanges();
           },
           error: () => {
@@ -309,6 +326,49 @@ export class PostShowerComponent implements OnDestroy, OnInit {
             this._cdr.detectChanges();
           }
         });
+    }
+
+    /** Puts a fetched (or server-provided) article on the page. Does not modify `result`. */
+    private _applyResult(result: any) {
+      const article = result.article;
+      this.post = { ...article };
+      this.post.review = this._normaliseReviewModel(article.review);
+      this.reviewTestingMethodHtml = this._htmler.transform(this.post.review.testingMethod || '');
+      this.reviewPerformanceNotesHtml = this._htmler.transform(this.post.review.performanceNotes || '');
+      this.affiliateDisclosureHtml = this._htmler.transform(this.post.review.affiliateDisclosure || '');
+      this.post.intro = this._htmler.transform(article.intro ?? '');
+      this.post.conclusion = this._htmler.transform(article.conclusion ?? '');
+      this.post.sections = (article.sections ?? []).map((s: any) => ({
+        title: s.title ?? '',
+        content: this._htmler.transform(s.content ?? ''),
+        sectionLevel: s.sectionType === 'cta' || s.sectionType === 'affiliate'
+          ? undefined
+          : (s.sectionLevel === 'subsection' ? 'subsection' : 'section'),
+        imgFname: s.imgFname ?? '',
+        imgAlt: s.imgAlt ?? '',
+        imgCredit: s.imgCredit ?? '',
+        affiliateLabel: s.affiliateLabel ?? '',
+        affiliateUrl: s.affiliateUrl ?? '',
+        videoUrl: !!s.videoUrl ? this.sanitizer.bypassSecurityTrustResourceUrl(buildYouTubeEmbedUrl(s.videoUrl)) : '',
+        videoOrientation: s.videoOrientation ?? 'landscape',
+        sectionType: s.sectionType,
+        ctaLinks: s.ctaLinks
+      }));
+      this.nextSlug = result.nextSlug ?? '';
+      this.lastSlug = result.lastSlug ?? '';
+      this.nextTitle = result.nextTitle ?? '';
+      this.lastTitle = result.lastTitle ?? '';
+      this.isReadyToLoad = true;
+      this.loadingState = 'success';
+      this.likeCount = this.post.likes ?? 0;
+      this.hasLiked = this._isBrowser && this.likeCount > 0 && this._hasLikedInStorage(this.post.slug);
+      const publishedDate = this.post.publishedAt ? new Date(this.post.publishedAt) : null;
+      const updatedDate = new Date(this.post.updatedAt);
+      this.showUpdatedAt = publishedDate !== null && (
+        updatedDate.getFullYear() !== publishedDate.getFullYear() ||
+        updatedDate.getMonth() !== publishedDate.getMonth()
+      );
+      this._setupContentsObserver();
     }
 
     onRetry() {
@@ -321,36 +381,7 @@ export class PostShowerComponent implements OnDestroy, OnInit {
           this._router.navigateByUrl(`${this._router.url}/404`);
           return;
         }
-        this.post = result.article;
-        this.post.review = this._normaliseReviewModel(result.article.review);
-        this.reviewTestingMethodHtml = this._htmler.transform(this.post.review.testingMethod || '');
-        this.reviewPerformanceNotesHtml = this._htmler.transform(this.post.review.performanceNotes || '');
-        this.affiliateDisclosureHtml = this._htmler.transform(this.post.review.affiliateDisclosure || '');
-        this.post.intro = this._htmler.transform(result.article.intro ?? '');
-        this.post.conclusion = this._htmler.transform(result.article.conclusion ?? '');
-        this.post.sections = (result.article.sections ?? []).map((s: any) => ({
-          title: s.title ?? '',
-          content: this._htmler.transform(s.content ?? ''),
-          sectionLevel: s.sectionType === 'cta' || s.sectionType === 'affiliate'
-            ? undefined
-            : (s.sectionLevel === 'subsection' ? 'subsection' : 'section'),
-          imgFname: s.imgFname ?? '',
-          imgAlt: s.imgAlt ?? '',
-          imgCredit: s.imgCredit ?? '',
-          affiliateLabel: s.affiliateLabel ?? '',
-          affiliateUrl: s.affiliateUrl ?? '',
-          videoUrl: !!s.videoUrl ? this.sanitizer.bypassSecurityTrustResourceUrl(buildYouTubeEmbedUrl(s.videoUrl)) : '',
-          videoOrientation: s.videoOrientation ?? 'landscape',
-          sectionType: s.sectionType,
-          ctaLinks: s.ctaLinks
-        }));
-        this.nextSlug = result.nextSlug ?? '';
-        this.lastSlug = result.lastSlug ?? '';
-        this.nextTitle = result.nextTitle ?? '';
-        this.lastTitle = result.lastTitle ?? '';
-        this.isReadyToLoad = true;
-        this.loadingState = 'success';
-        this._setupContentsObserver();
+        this._applyResult(result);
         this._cdr.detectChanges();
       }).catch(() => {
         this.loadingState = 'failed';

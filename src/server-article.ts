@@ -204,19 +204,12 @@ article.get('/api/article/get-last-and-next-slugs/:slug', async (req, res) => {
 
   try {
 
-    const listOfSlugs: Array<{slug: string}> = await getSlugs(true);
-    const index = listOfSlugs.map(r => r.slug).indexOf(req.params['slug']);
-
-    if (index < 0 || listOfSlugs.length === 0) {
+    const adjacent = findAdjacentSlugs(await getSlugs(true), req.params['slug']);
+    if (!adjacent) {
       throw new ArticleError('Error finding next or last slug');
     }
 
-    const lastSlug = listOfSlugs[(index - 1 + listOfSlugs.length) % listOfSlugs.length].slug;
-    const nextSlug = listOfSlugs[(index + 1) % listOfSlugs.length].slug;
-    const lastTitle = (listOfSlugs[(index - 1 + listOfSlugs.length) % listOfSlugs.length] as any).title ?? '';
-    const nextTitle = (listOfSlugs[(index + 1) % listOfSlugs.length] as any).title ?? '';
-
-    res.status(200).json({lastSlug, nextSlug, lastTitle, nextTitle });
+    res.status(200).json(adjacent);
     
   } catch (error: any) {
     sendArticleNotFoundOrInternal(res, error);
@@ -331,6 +324,36 @@ async function getPublishedPostsForSeo() {
   return posts;
 }
 
+type AdjacentSlugs = { lastSlug: string; nextSlug: string; lastTitle: string; nextTitle: string };
+
+function findAdjacentSlugs(listOfSlugs: Array<{ slug: string; title?: string }>, slug: string): AdjacentSlugs | null {
+  const index = listOfSlugs.findIndex((r) => r.slug === slug);
+  if (index < 0) {
+    return null;
+  }
+  const last = listOfSlugs[(index - 1 + listOfSlugs.length) % listOfSlugs.length];
+  const next = listOfSlugs[(index + 1) % listOfSlugs.length];
+  return { lastSlug: last.slug, nextSlug: next.slug, lastTitle: last.title ?? '', nextTitle: next.title ?? '' };
+}
+
+/*
+  Everything the article page shows for one published post, for server-side rendering:
+  the same data get-post-by-slug and get-last-and-next-slugs return, as plain JSON.
+  Returns null when there is no published post with that slug.
+*/
+async function getArticlePageData(slug: string) {
+  const [post, listOfSlugs] = await Promise.all([
+    ArticleModel.findOne({ slug, publishedAt: { $ne: null } }).lean(),
+    getSlugs(true).catch(() => [] as Array<{ slug: string; title?: string }>),
+  ]);
+  if (!post) {
+    return null;
+  }
+  const adjacent = findAdjacentSlugs(listOfSlugs, slug) ?? { lastSlug: '', nextSlug: '', lastTitle: '', nextTitle: '' };
+  // Round-trip through JSON so ids and dates match what the browser gets from the API.
+  return JSON.parse(JSON.stringify({ slug, article: post, ...adjacent }));
+}
+
 async function getPublishedPostBySlugForSeo(slug: string) {
   const post = await ArticleModel.findOne(
     { publishedAt: { $ne: null }, slug },
@@ -402,4 +425,4 @@ article.post('/api/article/like/:slug', likeRateLimit, async (req, res) => {
   }
 });
 
-export { article, getPublishedPostsForSeo, getPublishedPostBySlugForSeo };
+export { article, getPublishedPostsForSeo, getPublishedPostBySlugForSeo, getArticlePageData };

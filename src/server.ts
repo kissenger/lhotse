@@ -11,7 +11,7 @@ import mongoose from 'mongoose';
 import FeatureModel from '../schema/feature';
 import { shop } from './server-shop';
 import { auth, requireAdmin, verifyToken } from './server-auth';
-import { article, getPublishedPostBySlugForSeo, getPublishedPostsForSeo } from './server-article';
+import { article, getArticlePageData, getPublishedPostBySlugForSeo, getPublishedPostsForSeo } from './server-article';
 import { getPlacesForSeo, getPlacesForSeoWithRouteMeta, map } from './server-map';
 import { organisations } from './server-organisations';
 import { injectSeoPayloadIntoHtml, upsertMetaTag, type SeoMetaTag, type SeoPayload } from './server-seo-injection';
@@ -521,9 +521,50 @@ app.use(async (req, res, next) => {
   next();
 });
 
+const ARTICLE_SSR_TIMEOUT_MS = 1500;
+const ARTICLE_PAGE_PATH = /^\/articles\/([^/]+)\/?$/;
+
+/*
+  Data for server-rendering an article page, handed to Angular as REQUEST_CONTEXT.
+  Undefined (the page then renders a loading state and the browser fetches the article,
+  as before) for previews, when the DB is down, or when the lookup is slow or fails.
+*/
+async function getArticleRenderContext(req: express.Request): Promise<{ articlePage: unknown } | undefined> {
+  if (req.method !== 'GET' || 'preview' in req.query || !isDbReady()) {
+    return undefined;
+  }
+  const match = ARTICLE_PAGE_PATH.exec(req.path);
+  if (!match) {
+    return undefined;
+  }
+
+  let slug: string;
+  try {
+    slug = decodeURIComponent(match[1]);
+  } catch {
+    return undefined;
+  }
+
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const articlePage = await Promise.race([
+      getArticlePageData(slug),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`timed out after ${ARTICLE_SSR_TIMEOUT_MS}ms`)), ARTICLE_SSR_TIMEOUT_MS);
+      }),
+    ]);
+    return articlePage ? { articlePage } : undefined;
+  } catch (error: any) {
+    console.warn(`[ssr] article data for "${slug}" skipped: ${error?.message || error}`);
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 app.use(async (req, res, next) => {
   try {
-    const response = await angularApp.handle(req);
+    const response = await angularApp.handle(req, await getArticleRenderContext(req));
 
     if (!response) {
       if (req.method === 'GET' && !req.path.startsWith('/api/')) {
