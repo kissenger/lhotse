@@ -38,6 +38,19 @@ export class ArticleCardComponent implements OnChanges {
     });
   }
 
+  get reviewLabel(): string {
+    if (this.data?.type !== 'review') {
+      return '';
+    }
+    return this.data.review?.reviewKind === 'book' ? 'Book review' : 'Product review';
+  }
+
+  /** Keywords minus any that repeat the review label shown above them. */
+  get displayKeywords(): string[] {
+    const label = this.reviewLabel.toLowerCase();
+    return (this.data?.keywords || []).filter((kw) => !label || kw.trim().toLowerCase() !== label);
+  }
+
   ngOnChanges(changes: SimpleChanges): void {
     if (changes['data']) {
       this._useLocalImageFallback = false;

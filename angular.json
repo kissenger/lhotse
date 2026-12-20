@@ -83,7 +83,7 @@
                   "with": "src/environments/environment.prod.ts"
                 }
               ],     
-              "optimization": true,               
+              "optimization": { "scripts": true, "styles": { "minify": true, "inlineCritical": false }, "fonts": true },               
               "extractLicenses": false,
               "sourceMap": false,              
               "outputHashing": "all",
@@ -120,7 +120,7 @@
                   "with": "src/environments/environment.beta.ts"
                 }
               ],     
-              "optimization": true,               
+              "optimization": { "scripts": true, "styles": { "minify": true, "inlineCritical": false }, "fonts": true },               
               "extractLicenses": false,
               "sourceMap": true,              
               "outputHashing": "all",
@@ -131,7 +131,7 @@
             "development": {
               "tsConfig": "tsconfig.json",                                      
               "outputPath": "dist/dev",              
-              "optimization": true,               
+              "optimization": { "scripts": true, "styles": { "minify": true, "inlineCritical": false }, "fonts": true },               
               "extractLicenses": false,
               "sourceMap": true,
               "index": "src/config/beta/index.html",
