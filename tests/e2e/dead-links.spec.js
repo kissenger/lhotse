@@ -74,7 +74,13 @@ async function collectArticlePostLinks(request) {
   try {
     const res = await request.get('/api/article/get-published-posts/', { timeout: 15_000 });
     if (!res.ok()) return [];
-    posts = await res.json();
+    // The list endpoint returns card fields only, so fetch each post's body separately.
+    const cards = await res.json();
+    posts = [];
+    for (const card of cards) {
+      const postRes = await request.get(`/api/article/get-post-by-slug/${encodeURIComponent(card.slug)}`, { timeout: 15_000 });
+      if (postRes.ok()) posts.push((await postRes.json()).article);
+    }
   } catch {
     return [];
   }

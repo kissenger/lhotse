@@ -141,13 +141,20 @@ article.get('/api/article/get-all-slugs/', async (_req, res) => {
     }
   });
 
-/* 
-  Get all data for all posts
-  Returns: Array<ArticlePost>
+/*
+  Card data for all published posts (articles list, home page previews).
+  Bodies (intro, sections, conclusion) are left out: fetch one post with get-post-by-slug.
+  Returns: Array<Partial<ArticlePost>>
 */
+const PUBLISHED_POST_CARD_FIELDS = {
+  slug: 1, title: 1, subtitle: 1, imgFname: 1, imgAlt: 1, author: 1, keywords: 1, type: 1,
+  articleSection: 1, likes: 1, publishedAt: 1, updatedAt: 1, createdAt: 1,
+  'review.reviewKind': 1, 'review.ratingValue': 1, 'review.ratingScale': 1, 'review.ratingCategories': 1,
+};
+
 article.get('/api/article/get-published-posts/', async (_req, res) => {
   try {
-    const result = await ArticleModel.find({ publishedAt: { $ne: null } }).sort({"publishedAt": "descending"}).lean();
+    const result = await ArticleModel.find({ publishedAt: { $ne: null } }, PUBLISHED_POST_CARD_FIELDS).sort({"publishedAt": "descending"}).lean();
     res.status(200).json(result);
   } catch (error: any) { 
     sendInternalServerError(res);

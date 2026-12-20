@@ -219,7 +219,14 @@ async function collectArticleLinks(internalSources, externalSources) {
   try {
     const res = await fetchWithTimeout(`${BASE_URL}/api/article/get-published-posts/`, { headers: { 'User-Agent': UA } });
     if (!res.ok) return { internalPaths, externalUrls };
-    const posts = await res.json();
+    const cards = await res.json();
+    // The list endpoint returns card fields only, so fetch each post's body separately.
+    const posts = [];
+    for (const card of cards) {
+      if (!card.slug) continue;
+      const postRes = await fetchWithTimeout(`${BASE_URL}/api/article/get-post-by-slug/${encodeURIComponent(card.slug)}`, { headers: { 'User-Agent': UA } });
+      if (postRes.ok) posts.push((await postRes.json()).article);
+    }
 
     for (const post of posts) {
       const slug = post.slug || 'unknown-slug';
