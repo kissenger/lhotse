@@ -63,6 +63,13 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
     @Inject(IdleSchedulerService) private _idleScheduler: IdleSchedulerService,
   ) {
     this._isBrowser = isPlatformBrowser(this.platformId);
+
+    // Cards the server fetched for this page (or already fetched in the browser): render them straight away.
+    const available = this._http.getAvailablePublishedPosts();
+    if (available) {
+      this.latestArticlePreviews = available.slice(0, 3);
+      this.articlePreviewLoading = false;
+    }
   }
 
   ngAfterViewInit() {
@@ -102,6 +109,9 @@ export class HomeComponent implements AfterViewInit, OnDestroy {
   private async _loadLatestArticlePreviews() {
     if (!this._isBrowser) {
       this.articlePreviewLoading = false;
+      return;
+    }
+    if (this.latestArticlePreviews.length > 0) {
       return;
     }
 

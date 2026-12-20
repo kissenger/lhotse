@@ -1,15 +1,22 @@
 
-import { inject, Injectable } from '@angular/core';
+import { inject, Injectable, PLATFORM_ID, REQUEST_CONTEXT, TransferState, makeStateKey } from '@angular/core';
+import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { AuthUser, ArticlePost, CountyDescriptionAdminItem, CountyDescriptionUpsertPayload, CountryDescriptionAdminItem, CountryDescriptionUpsertPayload, CurrentTemperatureSummary, MapFeature, OrgCollectionKey, OrgDocument, OrgListResponse, OrgSettings, OrderStatus, OrderSummary, ShopOutOfOfficeAdminSettings, ShopOutOfOfficePublicSettings } from '@shared/types';
 import { PayPalCreateOrder } from '@shared/types';
 import { lastValueFrom} from 'rxjs';
+
+/** Carries server-fetched post cards to the browser so it does not fetch them again. */
+const PUBLISHED_POSTS_STATE = makeStateKey<ArticlePost[]>('publishedPosts');
 
 @Injectable({providedIn: 'root'})
 
 export class HttpService {
 
   private _http = inject(HttpClient);
+  private _transferState = inject(TransferState);
+  private _requestContext = inject(REQUEST_CONTEXT, { optional: true }) as { publishedPosts?: ArticlePost[] } | null;
+  private _isBrowser = isPlatformBrowser(inject(PLATFORM_ID));
 
   async getCurrentTemperature(): Promise<CurrentTemperatureSummary> {
     const request = this._http.get<CurrentTemperatureSummary>('/api/copernicus/current-temperature');
@@ -87,6 +94,30 @@ export class HttpService {
   async getAllPosts() {
     const request =  this._http.get<Array<ArticlePost>>(`/api/article/get-all-posts/`, { withCredentials: true });
     return await lastValueFrom(request);
+  }
+
+  /*
+    Published-post cards that are available without a request, or null:
+    on the server, the ones server.ts fetched for this page (also handed to the browser);
+    in the browser, the ones handed over in the page, or ones already fetched.
+    Synchronous, so a page can render them before hydration and match the server's HTML.
+  */
+  getAvailablePublishedPosts(): ArticlePost[] | null {
+    if (!this._isBrowser) {
+      const posts = this._requestContext?.publishedPosts;
+      if (!posts) {
+        return null;
+      }
+      this._transferState.set(PUBLISHED_POSTS_STATE, posts);
+      return posts;
+    }
+
+    const transferred = this._transferState.get(PUBLISHED_POSTS_STATE, null);
+    if (transferred) {
+      this._transferState.remove(PUBLISHED_POSTS_STATE);
+      this._publishedPostsCache = transferred;
+    }
+    return this._publishedPostsCache ?? null;
   }
 
   async getPublishedPosts(bustCache = false) {

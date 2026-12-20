@@ -11,7 +11,7 @@ import mongoose from 'mongoose';
 import FeatureModel from '../schema/feature';
 import { shop } from './server-shop';
 import { auth, requireAdmin, verifyToken } from './server-auth';
-import { article, getArticlePageData, getPublishedPostBySlugForSeo, getPublishedPostsForSeo } from './server-article';
+import { article, getArticlePageData, getPublishedPostBySlugForSeo, getPublishedPostCardsData, getPublishedPostsForSeo } from './server-article';
 import { getPlacesForSeo, getPlacesForSeoWithRouteMeta, map } from './server-map';
 import { organisations } from './server-organisations';
 import { injectSeoPayloadIntoHtml, upsertMetaTag, type SeoMetaTag, type SeoPayload } from './server-seo-injection';
@@ -521,18 +521,45 @@ app.use(async (req, res, next) => {
   next();
 });
 
-const ARTICLE_SSR_TIMEOUT_MS = 1500;
+const SSR_DATA_TIMEOUT_MS = 1500;
 const ARTICLE_PAGE_PATH = /^\/articles\/([^/]+)\/?$/;
+const POST_LIST_PATHS = /^\/(home|articles|articles\/section\/[^/]+)?\/?$/;
+
+/** Runs a server-render data lookup with a time limit; undefined (and a log line) if it is slow or fails. */
+async function loadSsrData<T>(label: string, load: () => Promise<T>): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      load(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`timed out after ${SSR_DATA_TIMEOUT_MS}ms`)), SSR_DATA_TIMEOUT_MS);
+      }),
+    ]);
+  } catch (error: any) {
+    console.warn(`[ssr] ${label} skipped: ${error?.message || error}`);
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /*
-  Data for server-rendering an article page, handed to Angular as REQUEST_CONTEXT.
-  Undefined (the page then renders a loading state and the browser fetches the article,
-  as before) for previews, when the DB is down, or when the lookup is slow or fails.
+  Data for server-rendering a page, handed to Angular as REQUEST_CONTEXT:
+  - articlePage: the post and its previous/next links, for /articles/<slug>
+  - publishedPosts: the post cards, for the home page and the articles list
+  Undefined (the page then renders a loading state and the browser fetches, as before)
+  for previews, when the DB is down, or when the lookup is slow or fails.
 */
-async function getArticleRenderContext(req: express.Request): Promise<{ articlePage: unknown } | undefined> {
+async function getRenderContext(req: express.Request): Promise<Record<string, unknown> | undefined> {
   if (req.method !== 'GET' || 'preview' in req.query || !isDbReady()) {
     return undefined;
   }
+
+  if (POST_LIST_PATHS.test(req.path)) {
+    const publishedPosts = await loadSsrData('published posts', getPublishedPostCardsData);
+    return publishedPosts ? { publishedPosts } : undefined;
+  }
+
   const match = ARTICLE_PAGE_PATH.exec(req.path);
   if (!match) {
     return undefined;
@@ -545,26 +572,13 @@ async function getArticleRenderContext(req: express.Request): Promise<{ articleP
     return undefined;
   }
 
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    const articlePage = await Promise.race([
-      getArticlePageData(slug),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`timed out after ${ARTICLE_SSR_TIMEOUT_MS}ms`)), ARTICLE_SSR_TIMEOUT_MS);
-      }),
-    ]);
-    return articlePage ? { articlePage } : undefined;
-  } catch (error: any) {
-    console.warn(`[ssr] article data for "${slug}" skipped: ${error?.message || error}`);
-    return undefined;
-  } finally {
-    clearTimeout(timer);
-  }
+  const articlePage = await loadSsrData(`article data for "${slug}"`, () => getArticlePageData(slug));
+  return articlePage ? { articlePage } : undefined;
 }
 
 app.use(async (req, res, next) => {
   try {
-    const response = await angularApp.handle(req, await getArticleRenderContext(req));
+    const response = await angularApp.handle(req, await getRenderContext(req));
 
     if (!response) {
       if (req.method === 'GET' && !req.path.startsWith('/api/')) {

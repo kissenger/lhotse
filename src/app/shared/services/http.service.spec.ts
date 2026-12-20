@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpClientTestingModule, HttpTestingController } from '@angular/common/http/testing';
 import { HttpService } from './http.service';
+import { PLATFORM_ID, REQUEST_CONTEXT, TransferState, makeStateKey } from '@angular/core';
 
 describe('HttpService', () => {
   let service: HttpService;
@@ -13,6 +14,42 @@ describe('HttpService', () => {
     });
     service = TestBed.inject(HttpService);
     httpMock = TestBed.inject(HttpTestingController);
+  });
+
+  describe('getAvailablePublishedPosts', () => {
+    const KEY = makeStateKey<any>('publishedPosts');
+    const cards: any = [{ slug: 'a', title: 'A' }];
+
+    function serviceFor(platform: string, context: unknown = null) {
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        imports: [HttpClientTestingModule],
+        providers: [HttpService, { provide: PLATFORM_ID, useValue: platform }, { provide: REQUEST_CONTEXT, useValue: context }]
+      });
+      return TestBed.inject(HttpService);
+    }
+
+    it('on the server returns the cards from the request context and hands them to the browser', () => {
+      const svc = serviceFor('server', { publishedPosts: cards });
+      expect(svc.getAvailablePublishedPosts()).toEqual(cards);
+      expect(TestBed.inject(TransferState).get(KEY, null)).toEqual(cards);
+    });
+
+    it('on the server returns null without request-context cards', () => {
+      expect(serviceFor('server').getAvailablePublishedPosts()).toBeNull();
+    });
+
+    it('in the browser returns the handed-over cards and then serves them without a request', async () => {
+      const svc = serviceFor('browser');
+      TestBed.inject(TransferState).set(KEY, cards);
+      expect(svc.getAvailablePublishedPosts()).toEqual(cards);
+      expect(await svc.getPublishedPosts()).toEqual(cards);
+      TestBed.inject(HttpTestingController).expectNone('/api/article/get-published-posts/');
+    });
+
+    it('in the browser returns null when nothing was handed over or fetched', () => {
+      expect(serviceFor('browser').getAvailablePublishedPosts()).toBeNull();
+    });
   });
 
   it('getPublishedPosts should call backend and return data', async () => {

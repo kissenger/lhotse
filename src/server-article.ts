@@ -152,9 +152,18 @@ const PUBLISHED_POST_CARD_FIELDS = {
   'review.reviewKind': 1, 'review.ratingValue': 1, 'review.ratingScale': 1, 'review.ratingCategories': 1,
 };
 
+async function getPublishedPostCards() {
+  return ArticleModel.find({ publishedAt: { $ne: null } }, PUBLISHED_POST_CARD_FIELDS).sort({"publishedAt": "descending"}).lean();
+}
+
+/** Published-post cards as plain JSON (what get-published-posts returns), for server-side rendering. */
+async function getPublishedPostCardsData() {
+  return JSON.parse(JSON.stringify(await getPublishedPostCards()));
+}
+
 article.get('/api/article/get-published-posts/', async (_req, res) => {
   try {
-    const result = await ArticleModel.find({ publishedAt: { $ne: null } }, PUBLISHED_POST_CARD_FIELDS).sort({"publishedAt": "descending"}).lean();
+    const result = await getPublishedPostCards();
     res.status(200).json(result);
   } catch (error: any) { 
     sendInternalServerError(res);
@@ -425,4 +434,4 @@ article.post('/api/article/like/:slug', likeRateLimit, async (req, res) => {
   }
 });
 
-export { article, getPublishedPostsForSeo, getPublishedPostBySlugForSeo, getArticlePageData };
+export { article, getPublishedPostsForSeo, getPublishedPostBySlugForSeo, getArticlePageData, getPublishedPostCardsData };

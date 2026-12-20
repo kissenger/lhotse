@@ -18,16 +18,17 @@ function makePost(sectionTitle = '', title = '', subtitle = ''): ArticlePost {
 
 describe('ArticleComponent', () => {
   let comp: ArticleComponent;
-  let mockHttp: jasmine.SpyObj<Pick<HttpService, 'getPublishedPosts'>>;
+  let mockHttp: jasmine.SpyObj<Pick<HttpService, 'getPublishedPosts' | 'getAvailablePublishedPosts'>>;
 
   beforeEach(async () => {
-    mockHttp = jasmine.createSpyObj('HttpService', ['getPublishedPosts']);
+    mockHttp = jasmine.createSpyObj('HttpService', ['getPublishedPosts', 'getAvailablePublishedPosts']);
     mockHttp.getPublishedPosts.and.returnValue(Promise.resolve([]));
+    mockHttp.getAvailablePublishedPosts.and.returnValue(null);
 
     await TestBed.configureTestingModule({
       imports: [ArticleComponent, HttpClientTestingModule, RouterTestingModule],
       providers: [
-        { provide: ActivatedRoute, useValue: { snapshot: { params: {} }, paramMap: { get: () => null } } },
+        { provide: ActivatedRoute, useValue: { snapshot: { params: {}, paramMap: { get: () => null } }, paramMap: { get: () => null } } },
         { provide: HttpService, useValue: mockHttp },
         { provide: PLATFORM_ID, useValue: 'server' }  // skip ngOnInit HTTP call
       ]
@@ -40,6 +41,20 @@ describe('ArticleComponent', () => {
 
   it('creates article component', () => {
     expect(comp).toBeTruthy();
+  });
+
+  it('renders server-provided cards on the server without fetching', () => {
+    mockHttp.getAvailablePublishedPosts.and.returnValue([makePost('News', 'Project update'), makePost('Reviews', 'Mask review')]);
+    comp.ngOnInit();
+    expect(comp.loadingState).toBe('success');
+    expect(comp.allPosts.length).toBe(2);
+    expect(comp.contentsSections.map((s) => s.slug)).toEqual(['news', 'reviews']);
+    expect(mockHttp.getPublishedPosts).not.toHaveBeenCalled();
+  });
+
+  it('stays in the loading state on the server without server-provided cards', () => {
+    comp.ngOnInit();
+    expect(comp.loadingState).toBe('loading');
   });
 
   // --- grouping ---

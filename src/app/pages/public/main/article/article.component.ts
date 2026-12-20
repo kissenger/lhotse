@@ -87,14 +87,34 @@ export class ArticleComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit() {
-    if (!isPlatformBrowser(this._platformId)) return;
     this._syncSectionFromRoute();
+
+    // Cards the server fetched for this page (or already fetched in the browser): render them straight away.
+    const available = this._http.getAvailablePublishedPosts();
+    if (available) {
+      this._setPosts(available);
+    }
+
+    if (!isPlatformBrowser(this._platformId)) return;
+
     this._routeParamSub = this._route.paramMap.subscribe(() => {
       this._syncSectionFromRoute();
       this._rebuildViewModel();
       this._cdr.detectChanges();
     });
-    this._loadPosts();
+
+    if (available) {
+      this._syncActiveSectionFromHash();
+      this._scheduleActiveSectionSync();
+    } else {
+      this._loadPosts();
+    }
+  }
+
+  private _setPosts(posts: ArticlePost[]) {
+    this.allPosts = this._sortByRecency(posts);
+    this.loadingState = 'success';
+    this._rebuildViewModel();
   }
 
   ngOnDestroy(): void {
@@ -118,9 +138,7 @@ export class ArticleComponent implements OnInit, OnDestroy {
         this._http.getPublishedPosts(bustCache),
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 15000))
       ]);
-      this.allPosts = this._sortByRecency(posts as ArticlePost[]);
-      this.loadingState = 'success';
-      this._rebuildViewModel();
+      this._setPosts(posts as ArticlePost[]);
       this._syncActiveSectionFromHash();
       this._scheduleActiveSectionSync();
       this._cdr.detectChanges();
