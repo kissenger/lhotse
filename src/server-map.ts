@@ -203,7 +203,8 @@ function orgToGeoJsonFeature(org: any, id: number) {
   };
 }
 
-map.get('/api/sites/get-sites/*', withInternalError(async (req, res) => {
+/** The map's sites and organisations as one GeoJSON FeatureCollection (what get-sites returns). */
+async function getMapFeatureCollection() {
   const [sites, orgs] = await Promise.all([
     FeatureModel.find({
       showOnMap: 'Production',
@@ -222,7 +223,16 @@ map.get('/api/sites/get-sites/*', withInternalError(async (req, res) => {
   const orgFeatures = orgs
     .map((org: any, i: number) => orgToGeoJsonFeature(org, siteFeatures.length + i))
     .filter(Boolean);
-  res.status(200).json({ type: 'FeatureCollection', features: [...siteFeatures, ...orgFeatures] });
+  return { type: 'FeatureCollection', features: [...siteFeatures, ...orgFeatures] };
+}
+
+/** The same collection as plain JSON, for server-side rendering. */
+async function getMapFeatureCollectionData() {
+  return JSON.parse(JSON.stringify(await getMapFeatureCollection()));
+}
+
+map.get('/api/sites/get-sites/*', withInternalError(async (_req, res) => {
+  res.status(200).json(await getMapFeatureCollection());
 }));
 
 map.get('/api/organisations/get-organisations/*', withInternalError(async (_req, res) => {
@@ -350,7 +360,7 @@ async function getPlacesForSeoWithRouteMeta() {
   return [...siteSchemas, ...orgSchemas];
 }
 
-export { map, getPlacesForSeo, getPlacesForSeoWithRouteMeta };
+export { map, getPlacesForSeo, getPlacesForSeoWithRouteMeta, getMapFeatureCollectionData };
 
 map.get('/api/sites/get-provider-names/', withInternalError(async (_req, res) => {
   const sites = await FeatureModel.find(

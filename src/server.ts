@@ -12,7 +12,7 @@ import FeatureModel from '../schema/feature';
 import { shop } from './server-shop';
 import { auth, requireAdmin, verifyToken } from './server-auth';
 import { article, getArticlePageData, getPublishedPostBySlugForSeo, getPublishedPostCardsData, getPublishedPostsForSeo } from './server-article';
-import { getPlacesForSeo, getPlacesForSeoWithRouteMeta, map } from './server-map';
+import { getMapFeatureCollectionData, getPlacesForSeo, getPlacesForSeoWithRouteMeta, map } from './server-map';
 import { organisations } from './server-organisations';
 import { injectSeoPayloadIntoHtml, upsertMetaTag, type SeoMetaTag, type SeoPayload } from './server-seo-injection';
 import { environment } from './environments/environment';
@@ -524,6 +524,7 @@ app.use(async (req, res, next) => {
 const SSR_DATA_TIMEOUT_MS = 1500;
 const ARTICLE_PAGE_PATH = /^\/articles\/([^/]+)\/?$/;
 const POST_LIST_PATHS = /^\/(home|articles|articles\/section\/[^/]+)?\/?$/;
+const MAP_PATHS = /^\/map(\/[^/]+){0,3}\/?$/;
 
 /** Runs a server-render data lookup with a time limit; undefined (and a log line) if it is slow or fails. */
 async function loadSsrData<T>(label: string, load: () => Promise<T>): Promise<T | undefined> {
@@ -547,12 +548,19 @@ async function loadSsrData<T>(label: string, load: () => Promise<T>): Promise<T 
   Data for server-rendering a page, handed to Angular as REQUEST_CONTEXT:
   - articlePage: the post and its previous/next links, for /articles/<slug>
   - publishedPosts: the post cards, for the home page and the articles list
+  - mapFeatures: the map's sites and organisations, for /map pages (the page sends
+    only the link lists built from them to the browser, not the whole collection)
   Undefined (the page then renders a loading state and the browser fetches, as before)
   for previews, when the DB is down, or when the lookup is slow or fails.
 */
 async function getRenderContext(req: express.Request): Promise<Record<string, unknown> | undefined> {
   if (req.method !== 'GET' || 'preview' in req.query || !isDbReady()) {
     return undefined;
+  }
+
+  if (MAP_PATHS.test(req.path)) {
+    const mapFeatures = await loadSsrData('map features', getMapFeatureCollectionData);
+    return mapFeatures ? { mapFeatures } : undefined;
   }
 
   if (POST_LIST_PATHS.test(req.path)) {

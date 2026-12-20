@@ -1,4 +1,4 @@
-import { Component, OnInit, AfterViewInit, ChangeDetectorRef, OnDestroy, Inject, PLATFORM_ID, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, AfterViewInit, ChangeDetectorRef, OnDestroy, Inject, PLATFORM_ID, ChangeDetectionStrategy, REQUEST_CONTEXT, TransferState, inject, makeStateKey } from '@angular/core';
 import { NgClass, DOCUMENT, Location, isPlatformBrowser } from '@angular/common';
 import { RouterLink, ActivatedRoute } from '@angular/router';
 import { HttpService } from '@shared/services/http.service';
@@ -33,6 +33,23 @@ import { SanitizerPipe } from '@shared/pipes/sanitizer.pipe';
 import { appendStylesheetLinkOnce } from '@shared/utils/dom-inject';
 import { hasCoordinatePair, isNonEmptyString } from '@shared/utils/value-guards';
 
+type NearbyLinks = Array<{ name: string; displayName: string; path: string; isSnorkellingSite: boolean; distanceLabel: string }>;
+
+/*
+  The link lists a map route shows, built on the server from the map data. The page carries only
+  these to the browser (the full collection is ~300 KB), and shows them until the map data loads.
+*/
+type MapRouteLinks = {
+  path: string;
+  routeLevel: 'root' | 'country' | 'county' | 'site' | 'organisation';
+  countySiteLinks: Array<{ name: string; path: string }>;
+  countryCountyLinks: Array<{ name: string; path: string }>;
+  nearestPublishedSiteLinks: NearbyLinks;
+  nearestPublishedOrganisationLinks: NearbyLinks;
+};
+
+const MAP_ROUTE_LINKS_STATE = makeStateKey<MapRouteLinks>('mapRouteLinks');
+
 @Component({
   standalone: true,
   providers: [HtmlerPipe],
@@ -46,6 +63,10 @@ import { hasCoordinatePair, isNonEmptyString } from '@shared/utils/value-guards'
 })
 
 export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
+
+  private readonly _transferState = inject(TransferState);
+  private readonly _requestContext = inject(REQUEST_CONTEXT, { optional: true }) as { mapFeatures?: any } | null;
+  private _routeLinks: MapRouteLinks | null = null;
 
   public geoJson: any = null;
   public loadingState: 'loading' | 'failed' | 'success' = 'loading';
@@ -161,7 +182,8 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   get countySiteLinks(): Array<{ name: string; path: string }> {
-    if (!this.geoJson || this.routeLevel !== 'county') return [];
+    if (!this.geoJson) return this._routeLinks?.countySiteLinks ?? [];
+    if (this.routeLevel !== 'county') return [];
     const { county, country } = this._resolveParams();
     if (!county) return [];
     const matches = getCountyMatchSlugs(county);
@@ -213,7 +235,8 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   get countryCountyLinks(): Array<{ name: string; path: string }> {
-    if (!this.geoJson || this.routeLevel !== 'country') return [];
+    if (!this.geoJson) return this._routeLinks?.countryCountyLinks ?? [];
+    if (this.routeLevel !== 'country') return [];
     const { country } = this._resolveParams();
     if (!country) return [];
 
@@ -250,12 +273,14 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   get nearestPublishedSiteLinks(): Array<{ name: string; displayName: string; path: string; isSnorkellingSite: boolean; distanceLabel: string }> {
-    if (!this.geoJson || this.routeLevel !== 'site') return [];
+    if (!this.geoJson) return this._routeLinks?.nearestPublishedSiteLinks ?? [];
+    if (this.routeLevel !== 'site') return [];
     return this._getNearestPublishedLinks(this._getSiteContextFeature());
   }
 
   get nearestPublishedOrganisationLinks(): Array<{ name: string; displayName: string; path: string; isSnorkellingSite: boolean; distanceLabel: string }> {
-    if (!this.geoJson || this.routeLevel !== 'organisation') return [];
+    if (!this.geoJson) return this._routeLinks?.nearestPublishedOrganisationLinks ?? [];
+    if (this.routeLevel !== 'organisation') return [];
     return this._getNearestPublishedLinks(this._getOrganisationContextFeature());
   }
 
@@ -306,6 +331,60 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
       this.routeLevel = 'root';
       this.descriptionsLoaded = false;
       void this._loadCountryDescription('britain');
+    }
+
+    this._initRouteLinks();
+  }
+
+  /*
+    Server: build the route's link lists from the map data server.ts fetched, render from them,
+    and hand them to the browser. Browser: take the handed-over lists, so the first render matches.
+  */
+  private _initRouteLinks() {
+    const path = this._location.path().split('?')[0];
+
+    if (!this._isBrowser) {
+      const features = this._requestContext?.mapFeatures;
+      if (!features?.features) return;
+
+      this.geoJson = features;
+      const { site } = this._resolveParams();
+      if (site) {
+        const idx = this._findFeatureIndex(site);
+        if (idx >= 0 && this.geoJson.features[idx].properties.featureType !== 'Snorkelling Site') {
+          this.routeLevel = 'organisation';
+        }
+      }
+      const links: MapRouteLinks = {
+        path,
+        routeLevel: this.routeLevel,
+        countySiteLinks: this.countySiteLinks,
+        countryCountyLinks: this.countryCountyLinks,
+        nearestPublishedSiteLinks: this.nearestPublishedSiteLinks,
+        nearestPublishedOrganisationLinks: this.nearestPublishedOrganisationLinks,
+      };
+      // Render from the lists only, exactly as the browser will before its own map data arrives.
+      this.geoJson = null;
+      this._transferState.set(MAP_ROUTE_LINKS_STATE, links);
+      this._applyRouteLinks(links);
+      return;
+    }
+
+    const links = this._transferState.get(MAP_ROUTE_LINKS_STATE, null);
+    if (links) {
+      this._transferState.remove(MAP_ROUTE_LINKS_STATE);
+      if (links.path === path) {
+        this._applyRouteLinks(links);
+      }
+    }
+  }
+
+  private _applyRouteLinks(links: MapRouteLinks) {
+    this._routeLinks = links;
+    if (links.routeLevel === 'organisation' && this.siteContext) {
+      this.routeLevel = 'organisation';
+      this.organisationContext = this.siteContext;
+      this.siteContext = null;
     }
   }
 
@@ -774,7 +853,7 @@ export class MapComponent implements OnInit, AfterViewInit, OnDestroy {
     if (!this.geoJson?.features || this.routeLevel !== 'organisation') return null;
 
     const selected = this.selectedFeature;
-    if (selected?.properties.featureType !== 'Snorkelling Site') return selected;
+    if (selected && selected.properties.featureType !== 'Snorkelling Site') return selected;
 
     const { site, country, county } = this._resolveParams();
     if (!site) return null;

@@ -4,6 +4,7 @@ import { LazyServiceInjector } from '@shared/services/lazyloader.service';
 import { HttpService } from '@shared/services/http.service';
 import { ActivatedRoute } from '@angular/router';
 import { Location } from '@angular/common';
+import { PLATFORM_ID, Provider, REQUEST_CONTEXT, TransferState, makeStateKey } from '@angular/core';
 
 // Test fixtures — coordinates are [lng, lat]
 const SITE_A = {
@@ -29,7 +30,7 @@ const PROVIDER_KENT = {
 
 const ALL_FEATURES = [SITE_A, SITE_B, SITE_C, PROVIDER_KENT];
 
-function buildMap(pathParams: Record<string, string> = {}, queryParams: Record<string, string> = {}, features = ALL_FEATURES) {
+function buildMap(pathParams: Record<string, string> = {}, queryParams: Record<string, string> = {}, features = ALL_FEATURES, extraProviders: Provider[] = [], locationPath = '/map') {
   const mockQueryParamMap = { get: (key: string) => queryParams[key] ?? null };
   const mockParamMap = { get: (key: string) => pathParams[key] ?? null };
   const mockRoute = { snapshot: { queryParamMap: mockQueryParamMap, paramMap: mockParamMap } };
@@ -61,10 +62,11 @@ function buildMap(pathParams: Record<string, string> = {}, queryParams: Record<s
       {
         provide: Location,
         useValue: {
-          path: jasmine.createSpy('path').and.returnValue('/map'),
+          path: jasmine.createSpy('path').and.returnValue(locationPath),
           replaceState: jasmine.createSpy('replaceState')
         }
       },
+      ...extraProviders,
     ]
   });
 
@@ -75,6 +77,51 @@ function buildMap(pathParams: Record<string, string> = {}, queryParams: Record<s
 
 describe('MapComponent', () => {
   afterEach(() => TestBed.resetTestingModule());
+
+  // --- Server-rendered link lists ---
+
+  describe('server-rendered link lists', () => {
+    const MAP_ROUTE_LINKS_STATE = makeStateKey<any>('mapRouteLinks');
+    const serverWith = (features: any[]) => [
+      { provide: PLATFORM_ID, useValue: 'server' },
+      { provide: REQUEST_CONTEXT, useValue: { mapFeatures: { type: 'FeatureCollection', features } } },
+    ];
+
+    it('builds a county page\'s site links on the server and hands only them to the browser', () => {
+      const { comp } = buildMap({ country: 'england', county: 'kent' }, {}, ALL_FEATURES, serverWith(ALL_FEATURES), '/map/england/kent');
+      comp.ngOnInit();
+      expect(comp.countySiteLinks.map((l) => l.name)).toEqual(['Site A', 'Site B']);
+      expect(comp.geoJson).toBeNull();
+      const handedOver = TestBed.inject(TransferState).get(MAP_ROUTE_LINKS_STATE, null);
+      expect(handedOver.path).toBe('/map/england/kent');
+      expect(handedOver.countySiteLinks.length).toBe(2);
+    });
+
+    it('renders an organisation route as an organisation, with its nearby links', () => {
+      const { comp } = buildMap({ country: 'england', county: 'kent', siteName: 'provider-kent' }, {}, ALL_FEATURES, serverWith(ALL_FEATURES), '/map/england/kent/provider-kent');
+      comp.ngOnInit();
+      expect(comp.routeLevel).toBe('organisation');
+      expect(comp.organisationContext).not.toBeNull();
+      expect(comp.siteContext).toBeNull();
+      expect(comp.nearestPublishedOrganisationLinks[0].name).toBe('Site A');
+    });
+
+    it('uses handed-over links in the browser before the map data arrives', () => {
+      const links = { path: '/map/england/kent', routeLevel: 'county', countySiteLinks: [{ name: 'Site A', path: '/x' }], countryCountyLinks: [], nearestPublishedSiteLinks: [], nearestPublishedOrganisationLinks: [] };
+      const { comp } = buildMap({ country: 'england', county: 'kent' }, {}, ALL_FEATURES, [], '/map/england/kent');
+      TestBed.inject(TransferState).set(MAP_ROUTE_LINKS_STATE, links);
+      comp.ngOnInit();
+      expect(comp.countySiteLinks).toEqual(links.countySiteLinks);
+    });
+
+    it('ignores handed-over links for a different path', () => {
+      const links = { path: '/map/england/devon', routeLevel: 'county', countySiteLinks: [{ name: 'Elsewhere', path: '/x' }], countryCountyLinks: [], nearestPublishedSiteLinks: [], nearestPublishedOrganisationLinks: [] };
+      const { comp } = buildMap({ country: 'england', county: 'kent' }, {}, ALL_FEATURES, [], '/map/england/kent');
+      TestBed.inject(TransferState).set(MAP_ROUTE_LINKS_STATE, links);
+      comp.ngOnInit();
+      expect(comp.countySiteLinks).toEqual([]);
+    });
+  });
 
   // --- Baseline ---
 
