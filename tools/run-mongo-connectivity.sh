@@ -76,12 +76,12 @@ async function fetchJson(path, expectedStatus) {
 }
 
 (async () => {
-  const articlePayload = await fetchJson('/api/article/get-published-posts/', 201);
+  const articlePayload = await fetchJson('/api/article/get-published-posts/', 200);
   if (!Array.isArray(articlePayload)) {
     throw new Error('Article endpoint payload is not an array');
   }
 
-  const mapPayload = await fetchJson('/api/sites/get-sites/Production', 201);
+  const mapPayload = await fetchJson('/api/sites/get-sites/Production', 200);
   if (!mapPayload || mapPayload.type !== 'FeatureCollection' || !Array.isArray(mapPayload.features)) {
     throw new Error('Map endpoint payload is not a valid GeoJSON FeatureCollection');
   }
