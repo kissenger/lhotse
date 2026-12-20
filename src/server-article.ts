@@ -122,7 +122,7 @@ article.get('/api/article/get-all-slugs/', async (_req, res) => {
     if (!result || result.length === 0) {
       throw new ArticleError('Error fetching slugs');
     };
-    res.status(201).json(result); 
+    res.status(200).json(result); 
   } catch (error: any) { 
     sendInternalServerError(res);
   }
@@ -148,7 +148,7 @@ article.get('/api/article/get-all-slugs/', async (_req, res) => {
 article.get('/api/article/get-published-posts/', async (_req, res) => {
   try {
     const result = await ArticleModel.find({ publishedAt: { $ne: null } }).sort({"publishedAt": "descending"}).lean();
-    res.status(201).json(result);
+    res.status(200).json(result);
   } catch (error: any) { 
     sendInternalServerError(res);
   }

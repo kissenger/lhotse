@@ -238,7 +238,7 @@ app.use((_req, res, next) => {
 });
 
 app.get('/api/ping/', (_req, res) => {
-  res.status(201).json({hello: 'world'});
+  res.set('Cache-Control', 'no-store').status(200).json({hello: 'world'});
 })
 
 // Registered before the /api DB middleware so it answers immediately, and as an Express
@@ -317,6 +317,32 @@ app.post('/api/refresh-seo-cache', async (req, res) => {
 
 app.use(express.json()); // this is needed to interprete req.body
 app.use(cookieParser());
+
+// Cache policy for API GETs. nginx caches any 200 for 60 minutes unless the response says
+// otherwise, so state it explicitly: public content reads get the same short shared-cache
+// window as the HTML pages; everything else (drafts, admin, shop) must never be stored.
+// Route handlers may still override this by setting their own Cache-Control.
+const PUBLIC_API_CACHE_CONTROL = 'public, max-age=0, s-maxage=120, stale-while-revalidate=300';
+const PUBLIC_API_GET_PREFIXES = [
+  '/api/article/get-all-slugs/',
+  '/api/article/get-sitemap-entries/',
+  '/api/article/get-published-posts/',
+  '/api/article/get-post-by-slug/',
+  '/api/article/get-last-and-next-slugs/',
+  '/api/sites/get-sites/',
+  '/api/organisations/get-organisations/',
+  '/api/sites/get-county-description/',
+  '/api/sites/get-country-description/',
+  '/api/sites/get-provider-names/',
+  '/api/sites/get-districts/',
+];
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    const isPublicRead = PUBLIC_API_GET_PREFIXES.some((prefix) => req.originalUrl.startsWith(prefix));
+    res.setHeader('Cache-Control', isPublicRead ? PUBLIC_API_CACHE_CONTROL : 'private, no-store');
+  }
+  next();
+});
 app.use('/api', async (_req, res, next) => {
   if (await waitForDb(DB_WAIT_MS)) return next();
   res.set('Retry-After', '30').set('Cache-Control', 'no-store')

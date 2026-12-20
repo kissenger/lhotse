@@ -222,7 +222,7 @@ map.get('/api/sites/get-sites/*', withInternalError(async (req, res) => {
   const orgFeatures = orgs
     .map((org: any, i: number) => orgToGeoJsonFeature(org, siteFeatures.length + i))
     .filter(Boolean);
-  res.status(201).json({ type: 'FeatureCollection', features: [...siteFeatures, ...orgFeatures] });
+  res.status(200).json({ type: 'FeatureCollection', features: [...siteFeatures, ...orgFeatures] });
 }));
 
 map.get('/api/organisations/get-organisations/*', withInternalError(async (_req, res) => {
@@ -230,7 +230,7 @@ map.get('/api/organisations/get-organisations/*', withInternalError(async (_req,
   const orgFeatures = orgs
     .map((org: any, i: number) => orgToGeoJsonFeature(org, i))
     .filter(Boolean);
-  res.status(201).json({ type: 'FeatureCollection', features: orgFeatures });
+  res.status(200).json({ type: 'FeatureCollection', features: orgFeatures });
 }));
 
 
