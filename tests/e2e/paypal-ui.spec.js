@@ -5,7 +5,8 @@ test('checkout UI triggers create and capture API calls', async ({ page }) => {
   let captureCalls = 0;
 
   // Stub PayPal SDK script so test can run deterministically without third-party UI.
-  await page.route('**://www.paypal.com/sdk/js**', async (route) => {
+  // Non-prod builds load the SDK from www.sandbox.paypal.com, so match both hosts.
+  await page.route(/^https:\/\/www\.(sandbox\.)?paypal\.com\/sdk\/js/, async (route) => {
     await route.fulfill({
       contentType: 'application/javascript',
       body: `
