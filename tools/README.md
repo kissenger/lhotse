@@ -19,6 +19,7 @@ This folder contains maintenance and utility scripts for the Snorkelology app.
 - `run-paypal-test.sh`: Runs PayPal sandbox UI test.
 - `run-scheduled-maintenance.sh`: Orchestrates scheduled maintenance tasks, sets reboot flag, syncs disk, and reboots.
 - `startup-reboot-check.sh`: Boot-time guard script to verify reboots are expected, clears flag, logs success, or sends alert.
+- `warm-image-cache.mjs`: Requests every article image at the sizes the site uses, so Cloudflare has the resized copies cached. Run in the background by `deploy.sh` after a prod deploy; `--dry-run` lists the URLs.
 
 ## Environment Variables
 

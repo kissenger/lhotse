@@ -258,4 +258,14 @@ log "HEALTHCHECK_URL: ${HEALTHCHECK_URL}"
 wait_for_pm2_online "snorkelology_${TARGET_BRANCH}" "10" "3"
 wait_for_http_health "${HEALTHCHECK_URL}" "${HEALTHCHECK_TIMEOUT_SEC}" "${HEALTHCHECK_INTERVAL_SEC}"
 
+# Have Cloudflare resize and cache every article image size before visitors ask for them.
+# Background job: the deploy does not wait for it. Prod only, because Cloudflare cannot fetch
+# images from beta's IP-restricted origin.
+if [[ "${TARGET_BRANCH}" = "master" ]]; then
+  WARM_LOG="${HOME}/logs/warm-image-cache.log"
+  mkdir -p "$(dirname "${WARM_LOG}")"
+  log "Warming the Cloudflare image cache in the background (log: ${WARM_LOG})"
+  nohup node "${DEPLOY_ROOT}/tools/warm-image-cache.mjs" "https://snorkelology.co.uk" >>"${WARM_LOG}" 2>&1 &
+fi
+
 log "SUCCESS deploy.sh deploy complete for branch ${TARGET_BRANCH}"
