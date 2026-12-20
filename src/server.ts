@@ -42,6 +42,16 @@ const copernicusResultsFolder = resolve(repoRoot, 'tools/python/copernicus/_resu
 const currentTemperatureJson = resolve(copernicusResultsFolder, 'current-sea-temperature.json');
 const currentTemperaturePlot = resolve(copernicusResultsFolder, 'uk_sst_daily_linear_historical_vs_current.png');
 let mongooseConnectPromise: Promise<void> | null = null;
+const DB_WAIT_MS = 3000;          // longest an /api request waits for the DB
+let hasConnectedOnce = false;     // after the first success, the driver handles reconnects
+
+function logDb(msg: string) {
+  console.log(`[db] ${new Date().toISOString()} ${msg}`);
+}
+mongoose.connection.on('connected',    () => { hasConnectedOnce = true; logDb('connected'); });
+mongoose.connection.on('disconnected', () => logDb('disconnected'));
+mongoose.connection.on('reconnected',  () => logDb('reconnected'));
+mongoose.connection.on('error',        (err) => logDb(`error: ${err?.message ?? err}`));
 
 // Walks up from the bundle because the output depth differs between builds
 // (dist/server for prod, dist/dev/server for dev) and cwd is not dependable under PM2.
@@ -227,9 +237,17 @@ app.use((_req, res, next) => {
   next();
 });
 
-app.get('/api/ping/', (_req, res) => { 
-  res.status(201).json({hello: 'world'}); 
+app.get('/api/ping/', (_req, res) => {
+  res.status(201).json({hello: 'world'});
 })
+
+// Registered before the /api DB middleware so it answers immediately, and as an Express
+// route so Angular's allowed-hosts check doesn't reject tools/deploy.sh's bare 127.0.0.1 request.
+// Reveals only whether the DB is connected, so it is safe to be public.
+app.get(['/api/health', '/health'], (_req, res) => {
+  const ok = isDbReady();
+  res.set('Cache-Control', 'no-store').status(ok ? 200 : 503).json({ ok });
+});
 
 app.get('/api/db-backup/', verifyToken, requireAdmin, (_req, res) => { 
   res.status(201).json({hello: 'world'}); 
@@ -286,7 +304,10 @@ app.post('/api/refresh-seo-cache', async (req, res) => {
     return;
   }
   try {
-    await ensureMongooseConnected();
+    if (!(await waitForDb(10000))) {
+      res.status(503).json({ error: 'Database unavailable' });
+      return;
+    }
     await refreshSeoCache();
     res.status(200).json({ ok: true, places: seoCache?.places.length ?? 0, posts: seoCache?.posts.length ?? 0 });
   } catch (err) {
@@ -296,13 +317,10 @@ app.post('/api/refresh-seo-cache', async (req, res) => {
 
 app.use(express.json()); // this is needed to interprete req.body
 app.use(cookieParser());
-app.use('/api', async (_req, _res, next) => {
-  try {
-    await ensureMongooseConnected();
-    next();
-  } catch (error) {
-    next(error);
-  }
+app.use('/api', async (_req, res, next) => {
+  if (await waitForDb(DB_WAIT_MS)) return next();
+  res.set('Retry-After', '30').set('Cache-Control', 'no-store')
+     .status(503).json({ error: 'Service temporarily unavailable' });
 });
 app.use(shop);
 app.use(auth);
@@ -551,7 +569,7 @@ async function startServer(): Promise<void> {
 
   app.listen(port, host, () => {
     // Warm dependencies in the background so startup does not block requests.
-    void ensureMongooseConnected()
+    void ensureInitialConnect()
       .then(() => refreshSeoCache())
       .catch(() => {});
   });
@@ -561,37 +579,48 @@ function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function ensureMongooseConnected() {
-  if (mongoose.connection.readyState === 1) {
-    return;
+// Initial connection only. Retries with backoff until it succeeds. Never called again
+// after the first success, because the MongoDB driver reconnects by itself after drops.
+function ensureInitialConnect(): Promise<void> {
+  if (hasConnectedOnce) return Promise.resolve();
+  if (!mongooseConnectPromise) {
+    mongooseConnectPromise = connectToMongoose().finally(() => { mongooseConnectPromise = null; });
   }
+  return mongooseConnectPromise;
+}
 
-  if (mongooseConnectPromise) {
-    return mongooseConnectPromise;
-  }
-
-  mongooseConnectPromise = connectToMongoose();
-  try {
-    await mongooseConnectPromise;
-  } finally {
-    mongooseConnectPromise = null;
+async function connectToMongoose() {
+  const MONGO_URI = process.env['MONGO_URI'];
+  if (!MONGO_URI) throw new Error('MONGO_URI is not set in environment');
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await mongoose.connect(MONGO_URI, { serverSelectionTimeoutMS: 10000 });
+      logDb(`initial connection established (attempt ${attempt})`);
+      return;
+    } catch (err) {
+      logDb(`initial connect attempt ${attempt} failed: ${(err as Error)?.message}`);
+      await mongoose.disconnect().catch(() => {});
+      await wait(Math.min(5000 * attempt, 60000));   // 5s, 10s, ... up to 60s
+    }
   }
 }
 
-async function connectToMongoose()  {
-  const MONGO_URI = process.env['MONGO_URI'];
-  if (!MONGO_URI) {
-    throw new Error('MONGO_URI is not set in environment');
-  }
+// Wait at most `timeoutMs` for a usable DB connection. Returns false instead of hanging.
+// A function rather than an inline comparison, so TypeScript doesn't narrow readyState
+// after the first check and reject the re-check inside the polling loop.
+function isDbReady(): boolean {
+  return mongoose.connection.readyState === 1;
+}
 
-  for (;;) {
-    try {
-      await mongoose.connect(MONGO_URI);
-      return;
-    } catch {
-      await wait(5000);
-    }
+async function waitForDb(timeoutMs: number): Promise<boolean> {
+  if (isDbReady()) return true;
+  void ensureInitialConnect().catch(() => {});   // does nothing once connected the first time
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await wait(200);
+    if (isDbReady()) return true;
   }
+  return false;
 }
 
 export class ShopError extends Error {
