@@ -36,6 +36,12 @@
   height: 100%;
 }
 
+/* Shown until the hero photo paints over it (an uncached Cloudflare resize can take
+   several seconds), and dark enough for the white title in the overlay to stay readable. */
+.article-hero-image-container {
+  background: #1D3D59;
+}
+
 .article-hero-image-container > img {
   object-fit: cover;
   object-position: center;
@@ -664,14 +670,6 @@ h1 {
   }
 }
 
-
-main {
-  opacity: 0;
-}
-
-main.content-visible {
-  opacity: 1;
-}
 
 .loader-wrapper {
   position: relative;

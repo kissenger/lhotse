@@ -142,15 +142,6 @@ describe('PostShowerComponent', () => {
     expect(comp.loadingState).toBe('failed');
   });
 
-  // --- onHeroImageLoaded ---
-
-  it('onHeroImageLoaded sets contentVisible to true', () => {
-    const { comp } = buildComp();
-    expect(comp.contentVisible).toBe(false);
-    comp.onHeroImageLoaded();
-    expect(comp.contentVisible).toBe(true);
-  });
-
   it('resolves production article image paths through assets', () => {
     const { comp } = buildComp();
     comp.post.imgFname = 'photos/articles/test-image.webp';
@@ -179,12 +170,12 @@ describe('PostShowerComponent', () => {
     expect(comp.loadingState).toBe('success');
   });
 
-  it('onRetry resets contentVisible before fetching', () => {
+  it('onRetry resets isReadyToLoad before fetching', () => {
     const { comp, mockHttp } = buildComp();
-    comp.contentVisible = true;
+    comp.isReadyToLoad = true;
     mockHttp.getPostBySlug.and.returnValue(new Promise(() => {})); // never resolves
     comp.onRetry();
-    expect(comp.contentVisible).toBe(false);
+    expect(comp.isReadyToLoad).toBe(false);
   });
 
   // --- onLike ---

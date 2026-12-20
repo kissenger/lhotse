@@ -28,7 +28,6 @@ import { environment } from '@environments/environment';
 export class PostShowerComponent implements OnDestroy, OnInit {
   post: ArticlePost;
   isReadyToLoad: boolean;
-  contentVisible: boolean;
   loadingState: 'loading' | 'failed' | 'success' = 'loading';
   nextSlug: string;
   lastSlug: string = '';
@@ -66,7 +65,6 @@ export class PostShowerComponent implements OnDestroy, OnInit {
   ) {
     this.post = new ArticlePost();
     this.isReadyToLoad = false;
-    this.contentVisible = false;
     this.nextSlug = '';
     this.lastSlug = '';
     this.nextTitle = '';
@@ -245,7 +243,6 @@ export class PostShowerComponent implements OnDestroy, OnInit {
           tap(([_, queryParamMap]) => {
             this.isPreview = queryParamMap.has('preview');
             this.isReadyToLoad = false;
-            this.contentVisible = false;
             this.loadingState = 'loading';
             this._cdr.detectChanges();
           }),
@@ -295,7 +292,6 @@ export class PostShowerComponent implements OnDestroy, OnInit {
             this.nextTitle = result.nextTitle ?? '';
             this.lastTitle = result.lastTitle ?? '';
             this.isReadyToLoad = true;
-            this.contentVisible = (this.isPreview && !this.heroImageSrc);
             this.loadingState = 'success';
             this.likeCount = this.post.likes ?? 0;
             this.hasLiked = this.likeCount > 0 && this._hasLikedInStorage(this.post.slug);
@@ -315,16 +311,10 @@ export class PostShowerComponent implements OnDestroy, OnInit {
         });
     }
 
-    onHeroImageLoaded() {
-      this.contentVisible = true;
-      this._cdr.detectChanges();
-    }
-
     onRetry() {
       this.isPreview = this._route.snapshot.queryParamMap.has('preview');
       this.loadingState = 'loading';
       this.isReadyToLoad = false;
-      this.contentVisible = false;
       const slug = this._route.snapshot.params['slug'];
       this._fetchPost(slug).then((result: any) => {
         if (!result || !result.article) {
@@ -359,7 +349,6 @@ export class PostShowerComponent implements OnDestroy, OnInit {
         this.nextTitle = result.nextTitle ?? '';
         this.lastTitle = result.lastTitle ?? '';
         this.isReadyToLoad = true;
-        this.contentVisible = false;
         this.loadingState = 'success';
         this._setupContentsObserver();
         this._cdr.detectChanges();

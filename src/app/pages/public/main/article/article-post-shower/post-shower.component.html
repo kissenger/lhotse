@@ -13,13 +13,7 @@
 } @else {
 @defer (when isReadyToLoad) {
 
-  @if (!contentVisible) {
-    <div class="deferred-loading-block deferred-loading-block--page" aria-live="polite" aria-busy="true" aria-label="Loading article media">
-      <div class="deferred-loading-spinner"></div>
-    </div>
-  }
-
-  <main [class.content-visible]="contentVisible" [class.preview-article-page]="isPreview">
+  <main [class.preview-article-page]="isPreview">
     @if (isPreview) {
       <div class="draft-preview-banner" [class.draft-preview-banner--admin-offset]="isAdminHost">
         This is a preview of an unpublished article.
@@ -28,9 +22,9 @@
 
     <div class="article-image-container article-hero-image-container">
       @if (usePlainSrcImages) {
-        <img [src]="heroImageSrc" [alt]="post.imgAlt" loading="eager" decoding="async" (load)="onHeroImageLoaded()" (error)="onHeroImageLoaded()"/>
+        <img [src]="heroImageSrc" [alt]="post.imgAlt" loading="eager" decoding="async"/>
       } @else {
-        <img [ngSrc]="heroImageSrc" [alt]="post.imgAlt" fill sizes="100vw" priority (load)="onHeroImageLoaded()" (error)="onHeroImageLoaded()"/>
+        <img [ngSrc]="heroImageSrc" [alt]="post.imgAlt" fill sizes="100vw" priority/>
       }
       <div class="article-hero-overlay">
         <header class="dynamic-container article-header">
