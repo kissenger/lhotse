@@ -38,9 +38,30 @@ const angularApp = new AngularNodeAppEngine({
 const serverDistFolder = dirname(fileURLToPath(import.meta.url));
 const browserDistFolder = resolve(serverDistFolder, '../browser');
 const repoRoot = findRepoRoot(serverDistFolder);
-const copernicusResultsFolder = resolve(repoRoot, 'tools/python/copernicus/_results');
-const currentTemperatureJson = resolve(copernicusResultsFolder, 'current-sea-temperature.json');
-const currentTemperaturePlot = resolve(copernicusResultsFolder, 'uk_sst_daily_linear_historical_vs_current.png');
+/*
+  Where the nightly Copernicus pipeline's results are, in order of preference: COPERNICUS_RESULTS_DIR
+  if set, this checkout's own folder (prod, where the pipeline runs), then the prod checkout next to
+  this one (so beta, which does not run the pipeline, shows the same data).
+*/
+const copernicusResultsFolders = [
+  process.env['COPERNICUS_RESULTS_DIR'],
+  resolve(repoRoot, 'tools/python/copernicus/_results'),
+  resolve(repoRoot, '../master/tools/python/copernicus/_results'),
+].filter((folder): folder is string => !!folder);
+
+/** The first results folder that has this file; the preferred one if none has (so the error says ENOENT). */
+async function copernicusResultFile(fileName: string): Promise<string> {
+  for (const folder of copernicusResultsFolders) {
+    const candidate = resolve(folder, fileName);
+    try {
+      await access(candidate);
+      return candidate;
+    } catch {
+      // try the next folder
+    }
+  }
+  return resolve(copernicusResultsFolders[0], fileName);
+}
 let mongooseConnectPromise: Promise<void> | null = null;
 const DB_WAIT_MS = 3000;          // longest an /api request waits for the DB
 let hasConnectedOnce = false;     // after the first success, the driver handles reconnects
@@ -255,7 +276,7 @@ app.get('/api/db-backup/', verifyToken, requireAdmin, (_req, res) => {
 
 app.get('/api/copernicus/current-temperature', async (_req, res) => {
   try {
-    const summary = JSON.parse(await readFile(currentTemperatureJson, 'utf-8')) as unknown;
+    const summary = JSON.parse(await readFile(await copernicusResultFile('current-sea-temperature.json'), 'utf-8')) as unknown;
     if (!isCurrentTemperatureSummary(summary)) {
       res.status(503).json({ error: 'Current sea-temperature data is unavailable' });
       return;
@@ -273,6 +294,7 @@ app.get('/api/copernicus/current-temperature', async (_req, res) => {
 
 app.get('/api/copernicus/current-temperature-plot', async (_req, res, next) => {
   try {
+    const currentTemperaturePlot = await copernicusResultFile('uk_sst_daily_linear_historical_vs_current.png');
     await access(currentTemperaturePlot);
     res.setHeader('Cache-Control', 'no-cache');
     res.type('png');
