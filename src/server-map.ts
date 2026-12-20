@@ -1,4 +1,5 @@
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import FeatureModel from '../schema/feature';
 import { OrganisationModel } from '../schema/organisations';
 import CountyDescriptionModel from '../schema/county-description';
@@ -205,6 +206,18 @@ function orgToGeoJsonFeature(org: any, id: number) {
 }
 
 /** The map's sites and organisations as one GeoJSON FeatureCollection (what get-sites returns). */
+/*
+  Site properties that are internal (research notes, site info, contact details) and not used by the
+  public map. They stay in the database and in the admin editor's get-all-sites-admin.
+*/
+const PRIVATE_SITE_PROPERTIES = ['researchNotes', 'siteInfo', 'contact'];
+
+function publicSiteProperties(properties: any, updatedAt: unknown) {
+  const result: Record<string, unknown> = { ...properties, updatedAt };
+  PRIVATE_SITE_PROPERTIES.forEach((key) => delete result[key]);
+  return result;
+}
+
 async function getMapFeatureCollection() {
   const [sites, orgs] = await Promise.all([
     FeatureModel.find({
@@ -216,10 +229,7 @@ async function getMapFeatureCollection() {
     type: 'Feature',
     id: i,
     geometry: s.location,
-    properties: {
-      ...s.properties,
-      updatedAt: s.updatedAt,
-    },
+    properties: publicSiteProperties(s.properties, s.updatedAt),
   }));
   const orgFeatures = orgs
     .map((org: any, i: number) => orgToGeoJsonFeature(org, siteFeatures.length + i))
@@ -232,7 +242,18 @@ async function getMapFeatureCollectionData() {
   return JSON.parse(JSON.stringify(await getMapFeatureCollection()));
 }
 
-map.get('/api/sites/get-sites/*', withInternalError(async (_req, res) => {
+/*
+  The map page fetches this once per visit. The limit is far above that, but stops one client pulling
+  it in bulk. (Responses nginx serves from its cache do not reach this limit.)
+*/
+const getSitesRateLimit = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+});
+
+map.get('/api/sites/get-sites/*', getSitesRateLimit, withInternalError(async (_req, res) => {
   res.status(200).json(await contentStore.getMapFeatureCollection());
 }));
 
