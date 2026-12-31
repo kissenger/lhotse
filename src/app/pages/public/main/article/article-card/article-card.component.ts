@@ -33,7 +33,7 @@ export class ArticleCardComponent implements OnChanges {
       stage: environment.STAGE,
       width: 560,
       format: 'webp',
-      fit: 'contain',
+      fit: 'scale-down',
       quality: 40,
     });
   }

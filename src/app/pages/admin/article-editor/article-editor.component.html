@@ -111,7 +111,10 @@
 
                         <div class="field-row align-start">
                             <label for="reviewPerformanceNotes">Review summary:</label>
-                            <textarea id="reviewPerformanceNotes" name="reviewPerformanceNotes" [(ngModel)]="selectedPost.review.performanceNotes" placeholder="Short summary used in review box and SEO snippet"></textarea>
+                            <div class="input-with-meta">
+                                <textarea id="reviewPerformanceNotes" name="reviewPerformanceNotes" [class.alert]="charCountOver(selectedPost.review.performanceNotes, metaDescriptionMaxChars)" [(ngModel)]="selectedPost.review.performanceNotes" placeholder="Short summary used in review box and SEO snippet" aria-describedby="review-summary-count"></textarea>
+                                <span id="review-summary-count" class="word-count" [class.over]="charCountOver(selectedPost.review.performanceNotes, metaDescriptionMaxChars)">{{charCountText(selectedPost.review.performanceNotes, metaDescriptionMaxChars)}} (search snippet)</span>
+                            </div>
                         </div>
 
                         <div class="field-row align-start">
@@ -211,8 +214,8 @@
                 <div class="field-row align-start">
                     <label for="subtitle">Subtitle:</label>
                     <div class="input-with-meta">
-                        <textarea id="subtitle" [class.alert]="wordCountOver(selectedPost.subtitle, 30)" name="subtitle" spellcheck="true" [(ngModel)]="selectedPost.subtitle"></textarea>
-                        <span class="word-count" [class.over]="wordCountOver(selectedPost.subtitle, 30)">{{wordCountText(selectedPost.subtitle, 30)}}</span>
+                        <textarea id="subtitle" [class.alert]="charCountOver(selectedPost.subtitle, metaDescriptionMaxChars)" name="subtitle" spellcheck="true" [(ngModel)]="selectedPost.subtitle" aria-describedby="subtitle-count"></textarea>
+                        <span id="subtitle-count" class="word-count" [class.over]="charCountOver(selectedPost.subtitle, metaDescriptionMaxChars)">{{charCountText(selectedPost.subtitle, metaDescriptionMaxChars)}} (search snippet)</span>
                     </div>
                 </div>
 

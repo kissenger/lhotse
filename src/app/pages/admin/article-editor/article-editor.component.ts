@@ -176,6 +176,24 @@ export class ArticleEditorComponent implements OnInit, OnDestroy {
     }
   }
 
+  /**
+   * Search results show about this many characters of the meta description; the server cuts the
+   * subtitle (or a review's summary) to it at a word boundary (summariseForMeta in server.ts).
+   */
+  readonly metaDescriptionMaxChars = 155;
+
+  private charCount(v: string | undefined): number {
+    return v ? v.replace(/\s+/g, ' ').trim().length : 0;
+  }
+
+  charCountOver(v: string | undefined, max: number): boolean {
+    return this.charCount(v) > max;
+  }
+
+  charCountText(v: string | undefined, max: number): string {
+    return `${this.charCount(v)} / ${max} characters`;
+  }
+
   wordCountOver(v: string, max: number): boolean {
     return v ? v.split(' ').filter(w => w).length > max : false;
   }

@@ -51,7 +51,7 @@ function isResizable(src) {
 
 /** Same parameter order as cloudflareAssetUrl in image-url.ts: width, height, quality, format, fit. */
 function resizeUrl(src, width, quality) {
-  return `${baseUrl}/cdn-cgi/image/width=${width},quality=${quality},format=webp,fit=contain${assetPath(src)}`;
+  return `${baseUrl}/cdn-cgi/image/width=${width},quality=${quality},format=webp,fit=scale-down${assetPath(src)}`;
 }
 
 async function getJson(path) {

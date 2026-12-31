@@ -50,7 +50,8 @@ export const appConfig: ApplicationConfig = {
           stage: environment.STAGE,
           width: config.width,
           format: 'webp',
-          fit: 'contain',
+          // scale-down never enlarges an image smaller than the requested width (contain does).
+          fit: 'scale-down',
           quality: 70,
         });
       }
