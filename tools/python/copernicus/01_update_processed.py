@@ -419,8 +419,10 @@ def _merge_updates(
     nrt_added_count = 0
 
     if my_new.sizes.get("time", 0):
+        # Days after last_my_day hold bias-corrected NRT values; reprocessed (MY)
+        # data supersedes them, so overwrite rather than skip existing dates.
         my_values = my_new.to_series().dropna()
-        my_new_values = my_values[~my_values.index.isin(values.index)]
+        my_new_values = my_values[my_values.index > last_my_day]
         if not my_new_values.empty:
             values = pd.concat([values.drop(my_new_values.index, errors="ignore"), my_new_values])
             updated_last_my = max(updated_last_my, pd.Timestamp(my_new_values.index.max()).normalize())
