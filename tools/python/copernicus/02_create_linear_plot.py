@@ -27,8 +27,8 @@ LINEAR_PLOT_X_AXIS_TITLE = "Month"
 LINEAR_PLOT_AXIS_TITLE = "Sea Surface Temperature (\u00b0C)"
 LINEAR_PLOT_TITLE = "Britain and Ireland Average Coastal Sea Temperature (1982-present)"
 REFERENCE_TEXT = (
-    "E.U. Copernicus Marine Service Information\n"
-    "doi.org/10.48670/moi-00152, https://doi.org/10.48670/moi-00153"
+    "E.U. Copernicus Marine Service Information: ESA SST CCI reprocessed and OSTIA near-real-time analyses\n"
+    "https://doi.org/10.48670/moi-00169, https://doi.org/10.48670/moi-00165"
 )
 
 
@@ -392,6 +392,11 @@ def _render_daily_linear_plot(
         zorder=4,
         label=f"{current_year}",
     )
+    # Mark the latest day: in early January the current year is a single
+    # point, which the line above cannot draw.
+    last_value = current_curve.get(last_data_date.strftime("%m-%d"), np.nan)
+    if np.isfinite(last_value):
+        ax.scatter([last_data_x], [last_value], color="#c62828", s=22, zorder=5)
 
     month_starts = pd.date_range("2001-01-01", periods=13, freq="MS")
     month_ticks = month_starts[:-1] + (month_starts[1:] - month_starts[:-1]) / 2
