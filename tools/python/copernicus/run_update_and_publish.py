@@ -22,6 +22,7 @@ UPDATE_SCRIPT = SCRIPT_DIR / "01_update_processed.py"
 PLOT_SCRIPT = SCRIPT_DIR / "02_create_linear_plot.py"
 OUTPUT_IMAGE = SCRIPT_DIR / "_results" / "uk_sst_daily_linear_historical_vs_current.png"
 OUTPUT_JSON = SCRIPT_DIR / "_results" / "current-sea-temperature.json"
+OUTPUT_CHART_DATA = SCRIPT_DIR / "_results" / "sst-chart-data.json"
 RESULTS_DIR = SCRIPT_DIR / "_results"
 APP_LOG_FILE = Path(os.path.expanduser(os.getenv("APP_LOG_FILE", "~/logs/app.log")))
 _LOG_LINE_RE = re.compile(r"^(?P<timestamp>.+?) \[(?P<level>INFO|WARN|FAIL|PASS)\] (?P<message>.*)$")
@@ -171,12 +172,12 @@ def main() -> None:
         rep_new_count = int(getattr(module, "LAST_REP_NEW_COUNT", 0))
         nrt_new_count = int(getattr(module, "LAST_NRT_NEW_COUNT", 0))
 
-        image_missing = not OUTPUT_IMAGE.exists()
+        image_missing = not OUTPUT_IMAGE.exists() or not OUTPUT_CHART_DATA.exists()
         if not has_new_data and not image_missing:
             _write_log_line("PASS", "No new data identified; output generation skipped.")
         else:
             if image_missing and not has_new_data:
-                _write_log_line("WARN", "Output image is missing; regenerating outputs anyway.")
+                _write_log_line("WARN", "Output image or chart data is missing; regenerating outputs anyway.")
 
             _write_log_line("INFO", f"Running plot generation: {PLOT_SCRIPT.name}")
             _run_logged_subprocess([sys.executable, str(PLOT_SCRIPT)])
@@ -185,8 +186,10 @@ def main() -> None:
                 raise FileNotFoundError(f"Plot script did not create expected image: {OUTPUT_IMAGE}")
             if not OUTPUT_JSON.is_file():
                 raise FileNotFoundError(f"Plot script did not create expected summary: {OUTPUT_JSON}")
+            if not OUTPUT_CHART_DATA.is_file():
+                raise FileNotFoundError(f"Plot script did not create expected chart data: {OUTPUT_CHART_DATA}")
 
-            _write_log_line("PASS", f"Generated API outputs: {OUTPUT_IMAGE}, {OUTPUT_JSON}")
+            _write_log_line("PASS", f"Generated API outputs: {OUTPUT_IMAGE}, {OUTPUT_JSON}, {OUTPUT_CHART_DATA}")
 
         _write_log_line(
             "PASS",

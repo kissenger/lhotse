@@ -34,6 +34,30 @@ export interface CurrentTemperatureSummary {
   baselineEndYear: number;
 }
 
+/** The live sea-temperature chart's data: /api/copernicus/chart-data. Days are 0..364 (no 29 Feb). */
+export interface SstChartData extends CurrentTemperatureSummary {
+  currentYear: number;
+  previousYear: number;
+  firstYear: number;
+  rankWarmest: number;
+  yearsOnRecord: number;
+  recordWarmDays: number;
+  recordColdDays: number;
+  daysAboveNormal: number;
+  daysWithData: number;
+  currentYearMeanDeviationC: number;
+  climatologyMethod?: string;
+  days: {
+    mean: Array<number | null>;
+    low: Array<number | null>;
+    high: Array<number | null>;
+    current: Array<number | null>;
+    previous: Array<number | null>;
+  };
+  monthly: Array<{ month: number; current: number | null; normal: number; deviation: number | null }>;
+  sources: Array<{ name: string; doi: string }>;
+}
+
 export type CarouselImages = Array<{
   src: string, 
   alt: string, 

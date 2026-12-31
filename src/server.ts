@@ -111,6 +111,19 @@ function isCurrentTemperatureSummary(value: unknown): value is CurrentTemperatur
     && Number.isInteger(summary['baselineEndYear']);
 }
 
+/** The live chart's data (sst-chart-data.json): checked only as far as the chart relies on it. */
+function isChartData(value: unknown): boolean {
+  if (!isCurrentTemperatureSummary(value)) return false;
+  const data = value as unknown as Record<string, unknown>;
+  const days = data['days'] as Record<string, unknown> | undefined;
+  const isDaySeries = (series: unknown) => Array.isArray(series) && series.length === 365;
+  return Number.isInteger(data['currentYear'])
+    && Number.isInteger(data['previousYear'])
+    && !!days
+    && ['mean', 'low', 'high', 'current', 'previous'].every((key) => isDaySeries(days[key]))
+    && Array.isArray(data['monthly']);
+}
+
 interface SeoCache {
   places: any[];
   routePlaces: any[];
@@ -307,6 +320,24 @@ app.get('/api/copernicus/current-temperature-plot', async (_req, res, next) => {
       return;
     }
     next(error);
+  }
+});
+
+app.get('/api/copernicus/chart-data', async (_req, res) => {
+  try {
+    const data = JSON.parse(await readFile(await copernicusResultFile('sst-chart-data.json'), 'utf-8')) as unknown;
+    if (!isChartData(data)) {
+      res.status(503).json({ error: 'Sea-temperature chart data is unavailable' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache');
+    res.status(200).json(data);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      res.status(404).json({ error: 'Sea-temperature chart data was not found' });
+      return;
+    }
+    res.status(503).json({ error: 'Sea-temperature chart data is unavailable' });
   }
 });
 

@@ -2,7 +2,7 @@
 import { inject, Injectable, PLATFORM_ID, REQUEST_CONTEXT, TransferState, makeStateKey } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { AuthUser, ArticlePost, CountyDescriptionAdminItem, CountyDescriptionUpsertPayload, CountryDescriptionAdminItem, CountryDescriptionUpsertPayload, CurrentTemperatureSummary, MapFeature, OrgCollectionKey, OrgDocument, OrgListResponse, OrgSettings, OrderStatus, OrderSummary, ShopOutOfOfficeAdminSettings, ShopOutOfOfficePublicSettings } from '@shared/types';
+import { AuthUser, ArticlePost, CountyDescriptionAdminItem, CountyDescriptionUpsertPayload, CountryDescriptionAdminItem, CountryDescriptionUpsertPayload, CurrentTemperatureSummary, MapFeature, SstChartData, OrgCollectionKey, OrgDocument, OrgListResponse, OrgSettings, OrderStatus, OrderSummary, ShopOutOfOfficeAdminSettings, ShopOutOfOfficePublicSettings } from '@shared/types';
 import { PayPalCreateOrder } from '@shared/types';
 import { lastValueFrom} from 'rxjs';
 
@@ -21,6 +21,10 @@ export class HttpService {
   async getCurrentTemperature(): Promise<CurrentTemperatureSummary> {
     const request = this._http.get<CurrentTemperatureSummary>('/api/copernicus/current-temperature');
     return await lastValueFrom(request);
+  }
+
+  async getSstChartData(): Promise<SstChartData> {
+    return await lastValueFrom(this._http.get<SstChartData>('/api/copernicus/chart-data'));
   }
 
   /*

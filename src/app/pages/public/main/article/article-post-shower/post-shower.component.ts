@@ -14,6 +14,9 @@ import { DomSanitizer } from '@angular/platform-browser';
 import { buildYouTubeEmbedUrl } from '@shared/utils/youtube-url';
 import { appImageUrl } from '@shared/utils/image-url';
 import { environment } from '@environments/environment';
+import { SstChartComponent } from '@shared/components/sst-chart/sst-chart.component';
+
+const LIVE_SST_PLOT_PATH = '/api/copernicus/current-temperature-plot';
 
 /** Article plus previous/next links: what get-post-by-slug and get-last-and-next-slugs return together. */
 type ArticlePageData = {
@@ -35,7 +38,7 @@ const ARTICLE_PAGE_STATE = makeStateKey<ArticlePageData>('articlePage');
   templateUrl: './post-shower.component.html',
   styleUrl: './post-shower.component.css',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [KebaberPipe, SanitizerPipe, CommonModule, RouterLink, NgOptimizedImage, LoaderComponent, AffiliateBoxComponent]
+  imports: [KebaberPipe, SanitizerPipe, CommonModule, RouterLink, NgOptimizedImage, LoaderComponent, AffiliateBoxComponent, SstChartComponent]
 })
 
 export class PostShowerComponent implements OnDestroy, OnInit {
@@ -151,6 +154,11 @@ export class PostShowerComponent implements OnDestroy, OnInit {
     }
 
     return appImageUrl(rawPath, { stage: environment.STAGE });
+  }
+
+  /** A section image that is the live sea-temperature plot is drawn as the live chart instead. */
+  isLiveSstPlot(imgFname: string | undefined): boolean {
+    return (imgFname ?? '').split('?')[0] === LIVE_SST_PLOT_PATH;
   }
 
   get heroImageSrc(): string {

@@ -218,7 +218,9 @@
                   <h2 class="section-heading">{{section.title}}</h2>
                 }
                 <div class="section-content" [innerHTML]="section.content | sanitizer"></div>
-                @if (!!section.imgFname) {
+                @if (isLiveSstPlot(section.imgFname)) {
+                  <app-sst-chart [fallbackSrc]="sectionImageSrc(section.imgFname)" [fallbackAlt]="section.imgAlt"></app-sst-chart>
+                } @else if (!!section.imgFname) {
                   @if (sectionAffiliateUrl(section); as affiliateUrl) {
                     <div class="section-affiliate-row">
                       <app-affiliate-box [link]="affiliateUrl" [linkText]="sectionAffiliateLabel(section)"></app-affiliate-box>

@@ -1,0 +1,117 @@
+<figure class="sst-chart">
+  @if (state === 'ready' && data) {
+    <div class="sst-chart__tiles">
+      @for (tile of tiles; track $index) {
+        <div class="sst-chart__tile">
+          <p class="sst-chart__value" [class.sst-chart__value--warm]="tile.tone === 'warm'" [class.sst-chart__value--cool]="tile.tone === 'cool'">{{ tile.value }}</p>
+          <p class="sst-chart__label">{{ tile.lines[0] }}<br />{{ tile.lines[1] }}</p>
+        </div>
+      }
+    </div>
+
+    <div class="sst-chart__plot" #plot>
+      @if (width) {
+        <svg
+          class="sst-chart__svg"
+          [attr.width]="width"
+          [attr.height]="height"
+          [attr.viewBox]="'0 0 ' + width + ' ' + height"
+          role="img"
+          tabindex="0"
+          [attr.aria-label]="summaryLabel"
+          (pointermove)="onPointer($event)"
+          (pointerdown)="onPointer($event)"
+          (pointerleave)="onPointerLeave($event)"
+          (keydown)="onKey($event)"
+          (focus)="onFocus()"
+          (blur)="onBlur()">
+          @for (tick of yTicks; track tick.label) {
+            <line class="sst-chart__grid" x1="40" [attr.x2]="width - 12" [attr.y1]="tick.y" [attr.y2]="tick.y" />
+            <text class="sst-chart__axis" x="32" [attr.y]="tick.y + 4" text-anchor="end">{{ tick.label }}</text>
+          }
+          @for (month of months; track $index) {
+            <line class="sst-chart__grid" [attr.x1]="month.x" [attr.x2]="month.x" y1="12" [attr.y2]="height - 30" />
+            <text class="sst-chart__axis" [attr.x]="month.labelX" [attr.y]="height - 10" text-anchor="middle">{{ month.label }}</text>
+          }
+          <rect class="sst-chart__frame" x="40" y="12" [attr.width]="plotRight - 40" [attr.height]="plotBottom - 12" />
+          <path class="sst-chart__band" [attr.d]="bandD" />
+          <path class="sst-chart__mean" [attr.d]="meanD" />
+          <path class="sst-chart__previous" [attr.d]="previousD" />
+          <path class="sst-chart__current" [attr.d]="currentD" />
+          <image class="sst-chart__logo" href="/assets/banner/snround.webp" [attr.x]="logo.x" [attr.y]="logo.y"
+            [attr.width]="logo.size" [attr.height]="logo.size" aria-hidden="true" />
+          @if (endDot) {
+            <circle class="sst-chart__dot" [attr.cx]="endDot.x" [attr.cy]="endDot.y" r="5" />
+          }
+          @if (readout) {
+            <line class="sst-chart__crosshair" [attr.x1]="readout.x" [attr.x2]="readout.x" y1="12" [attr.y2]="height - 30" />
+            @if (readout.meanY !== null) {
+              <circle class="sst-chart__hover-mean" [attr.cx]="readout.x" [attr.cy]="readout.meanY" r="4" />
+            }
+            @if (readout.currentY !== null) {
+              <circle class="sst-chart__dot" [attr.cx]="readout.x" [attr.cy]="readout.currentY" r="5" />
+            }
+          }
+        </svg>
+        @if (readout) {
+          <div
+            class="sst-chart__tooltip"
+            [class.sst-chart__tooltip--flip]="readout.flip"
+            [style.left.px]="readout.x">
+            <p class="sst-chart__tooltip-date">{{ readout.date }}</p>
+            @if (readout.current !== null) {
+              <p><span class="sst-chart__key sst-chart__key--current"></span>{{ data.currentYear }} <b>{{ format(readout.current) }}°C</b></p>
+            }
+            <p><span class="sst-chart__key sst-chart__key--mean"></span>Average <b>{{ format(readout.mean) }}°C</b></p>
+            @if (readout.current !== null && readout.mean !== null) {
+              <p class="sst-chart__tooltip-diff">{{ formatSigned(readout.current - readout.mean) }}°C against average</p>
+            }
+            @if (readout.previous !== null) {
+              <p><span class="sst-chart__key sst-chart__key--previous"></span>{{ data.previousYear }} <b>{{ format(readout.previous) }}°C</b></p>
+            }
+          </div>
+        }
+      }
+    </div>
+
+    <ul class="sst-chart__legend">
+      <li><span class="sst-chart__key sst-chart__key--current"></span>{{ data.currentYear }}</li>
+      <li><span class="sst-chart__key sst-chart__key--previous"></span>{{ data.previousYear }}</li>
+      <li><span class="sst-chart__key sst-chart__key--mean"></span>{{ data.baselineStartYear }}–{{ data.baselineEndYear }} average</li>
+      <li><span class="sst-chart__key sst-chart__key--band"></span>Normal range: 95% of days, {{ data.baselineStartYear }}–{{ data.baselineEndYear }}</li>
+    </ul>
+
+    <details class="sst-chart__table">
+      <summary>Monthly figures</summary>
+      <table>
+        <thead>
+          <tr><th scope="col">Month</th><th scope="col">{{ data.currentYear }}</th><th scope="col">Average</th><th scope="col">Difference</th></tr>
+        </thead>
+        <tbody>
+          @for (row of data.monthly; track row.month) {
+            <tr>
+              <th scope="row">{{ monthName(row.month) }}</th>
+              <td>{{ format(row.current) }}°C</td>
+              <td>{{ format(row.normal) }}°C</td>
+              <td>{{ formatSigned(row.deviation) }}°C</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </details>
+
+    <figcaption class="sst-chart__caption">
+      Coastal waters of Britain and Ireland, area-weighted daily mean. Data to {{ observationLabel }}.
+      Average and range smoothed (11-day window, 31-day moving average; Hobday et al., 2016).
+      Source: E.U. Copernicus Marine Service Information:
+      @for (source of data.sources; track source.doi; let lastSource = $last) {
+        <a [href]="source.doi" rel="noopener" target="_blank">{{ source.name }}</a>{{ lastSource ? '.' : ', ' }}
+      }
+    </figcaption>
+  } @else if (state === 'error') {
+    <img class="sst-chart__fallback" [src]="fallbackSrc" [alt]="fallbackAlt" loading="lazy" decoding="async" />
+  } @else {
+    <div class="sst-chart__placeholder" aria-hidden="true"></div>
+    <noscript><img class="sst-chart__fallback" [src]="fallbackSrc" [alt]="fallbackAlt" /></noscript>
+  }
+</figure>
