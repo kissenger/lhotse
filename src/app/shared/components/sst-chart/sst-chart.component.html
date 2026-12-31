@@ -112,6 +112,8 @@
     <img class="sst-chart__fallback" [src]="fallbackSrc" [alt]="fallbackAlt" loading="lazy" decoding="async" />
   } @else {
     <div class="sst-chart__placeholder" aria-hidden="true"></div>
-    <noscript><img class="sst-chart__fallback" [src]="fallbackSrc" [alt]="fallbackAlt" /></noscript>
+    @if (isServer) {
+      <noscript><img class="sst-chart__fallback" [src]="fallbackSrc" [alt]="fallbackAlt" /></noscript>
+    }
   }
 </figure>

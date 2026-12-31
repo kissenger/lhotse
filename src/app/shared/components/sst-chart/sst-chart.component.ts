@@ -1,4 +1,4 @@
-import { isPlatformBrowser } from '@angular/common';
+import { isPlatformBrowser, isPlatformServer } from '@angular/common';
 import {
   AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, Inject, Input, NgZone,
   OnDestroy, OnInit, PLATFORM_ID, ViewChild,
@@ -47,6 +47,11 @@ export class SstChartComponent implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('plot') private plot?: ElementRef<HTMLElement>;
 
   state: 'loading' | 'ready' | 'error' = 'loading';
+  /**
+   * The <noscript> PNG fallback is rendered on the server only. A browser that renders it itself
+   * (it does here: ngSkipHydration) creates the <img> inside as a real element and downloads it.
+   */
+  readonly isServer: boolean;
   data: SstChartData | null = null;
 
   width = 0;
@@ -78,7 +83,9 @@ export class SstChartComponent implements OnInit, AfterViewInit, OnDestroy {
     private readonly http: HttpService,
     private readonly cdr: ChangeDetectorRef,
     private readonly zone: NgZone,
-  ) {}
+  ) {
+    this.isServer = isPlatformServer(platformId);
+  }
 
   ngOnInit(): void {
     if (isPlatformBrowser(this.platformId)) void this.load();
