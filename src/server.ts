@@ -198,6 +198,10 @@ function summariseForMeta(text: string, max = 155): string {
 
 const LIVE_SST_ARTICLE_SLUG = 'live-britain-and-ireland-coastal-sea-temperatures';
 
+/** Who wrote an article when its author field is empty (shown on the page and in its markup). */
+const DEFAULT_ARTICLE_AUTHOR = 'Emma and Gordon Taylor';
+const DEFAULT_ARTICLE_AUTHOR_PEOPLE = ['Emma Taylor', 'Gordon Taylor'];
+
 /** The nightly pipeline's summary, for the live sea-temperature page's SEO; null if unavailable. */
 async function readLiveSstSummary(): Promise<CurrentTemperatureSummary | null> {
   try {
@@ -2005,7 +2009,11 @@ async function getArticleSeoPayload(slug: string): Promise<SeoPayload | null> {
   const liveSst = slug === LIVE_SST_ARTICLE_SLUG ? await readLiveSstSummary() : null;
   // The live sea-temperature page changes whenever its data does, not only when its text is edited.
   const modifiedIso = liveSst && liveSst.generatedAt > postModifiedIso ? liveSst.generatedAt : postModifiedIso;
-  const authorName = post.author || 'Snorkelology';
+  const authorName = post.author || DEFAULT_ARTICLE_AUTHOR;
+  // Named people are what Google asks for in article markup, one Person each; the site is the publisher.
+  const authorSchema = post.author
+    ? { '@type': 'Person', name: post.author }
+    : DEFAULT_ARTICLE_AUTHOR_PEOPLE.map((name) => ({ '@type': 'Person', name }));
   const articleUrl = `${SITE_URL}/articles/${slug}`;
   const seoOnlyArticleKeywords = ['snorkelling', 'british snorkelling', 'snorkelling guide'];
   const reviewOnlyKeywords = isProductReview
@@ -2049,9 +2057,7 @@ async function getArticleSeoPayload(slug: string): Promise<SeoPayload | null> {
     mainEntityOfPage: { '@type': 'WebPage', '@id': articleUrl },
     datePublished: publishedIso,
     dateModified: modifiedIso,
-    author: post.author
-      ? { '@type': 'Person', name: authorName }
-      : { '@type': 'Organization', name: 'Snorkelology', url: SITE_URL },
+    author: authorSchema,
     publisher: {
       '@type': 'Organization',
       name: 'Snorkelology',
@@ -2117,7 +2123,7 @@ async function getArticleSeoPayload(slug: string): Promise<SeoPayload | null> {
           datePublished: publishedIso,
           dateModified: modifiedIso,
           reviewBody: description,
-          author: { '@type': 'Person', name: authorName },
+          author: authorSchema,
           publisher: { '@type': 'Organization', name: 'Snorkelology' },
           itemReviewed: {
             '@type': itemReviewedType,

@@ -165,6 +165,35 @@
   min-height: 44px;
   display: flex;
   align-items: center;
+  gap: 0.4rem;
+  list-style: none;
+  width: fit-content;
+}
+
+/* The chevron replaces the browser's own disclosure triangle, which display: flex hides in some browsers. */
+.sst-chart__table summary::-webkit-details-marker {
+  display: none;
+}
+
+.sst-chart__chevron {
+  flex: none;
+  transition: transform 0.15s ease;
+}
+
+.sst-chart__table[open] .sst-chart__chevron {
+  transform: rotate(90deg);
+}
+
+.sst-chart__table summary:focus-visible {
+  outline: 2px solid var(--sst-navy);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sst-chart__chevron {
+    transition: none;
+  }
 }
 
 .sst-chart__table table {

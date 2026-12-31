@@ -196,7 +196,8 @@ test.describe('home page (/home)', () => {
     const first = posts[0];
     expect(first.headline).toBeTruthy();
     expect(first.datePublished).toBeTruthy();
-    expect(first.author?.name).toBeTruthy();
+    // One author object, or a list of named people.
+    expect([].concat(first.author ?? [])[0]?.name).toBeTruthy();
   });
 
   // --- JSON-LD: Map (creative work) ---
@@ -439,7 +440,8 @@ test.describe('/articles/:slug — individual article post', () => {
     if (article['@type'] === 'BlogPosting') {
       expect(article.headline).toBeTruthy();
       expect(article.datePublished).toBeTruthy();
-      expect(article.author?.name).toBeTruthy();
+      // One author object, or a list of named people.
+      expect([].concat(article.author ?? [])[0]?.name).toBeTruthy();
       expect(article.publisher?.name).toBe('Snorkelology');
       expect(article.url).toContain(`/articles/${slug}`);
     } else {
