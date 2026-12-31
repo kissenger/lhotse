@@ -58,6 +58,10 @@ MINIMUM_LATITUDE = 48.0
 MAXIMUM_LATITUDE = 62.0
 COASTAL_DISTANCE_CELLS = 1
 EXCLUDED_BOUNDARY_REGIONS = {"France", "Belgium"}
+# No coast of Britain or Ireland lies east of 2.5E (East Anglia and Kent reach ~1.8E), but the
+# boundary files include the Netherlands, so the cached mask held 58 cells of the Dutch coast
+# (Zeeland, 51.2-51.9N). Every cell east of this longitude is dropped from the average.
+MAX_COASTAL_LONGITUDE = 2.5
 
 NRT_OFFSET_WINDOW_DAYS = 60
 NRT_OFFSET_MIN_DAYS = 30
@@ -236,6 +240,8 @@ def _coastal_mask(data_array: xr.DataArray, distance_cells: int) -> xr.DataArray
     expected_shape = (data_array.sizes[lat_dim], data_array.sizes[lon_dim])
     if mask.shape != expected_shape:
         raise ValueError(f"Cached mask shape {mask.shape} does not match grid {expected_shape}")
+    lons = np.asarray(data_array[lon_dim].values, dtype=np.float64)
+    mask = mask & (lons <= MAX_COASTAL_LONGITUDE)[None, :]
     return xr.DataArray(
         mask,
         dims=(lat_dim, lon_dim),

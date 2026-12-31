@@ -34,6 +34,9 @@ import year_review as yr
 
 FPS = 30
 HOLD = int(2.5 * FPS)
+# Each animation stops for this long after its first part, so viewers can take in what it shows
+# before it changes into the next view.
+PAUSE = 2 * FPS
 
 
 # --- Motion helpers -----------------------------------------------------------------
@@ -140,8 +143,9 @@ class SeasonalSweep(Animation):
         yr.text(self.fig, 120, 1140, f"★ record warm for the date ({int(r.record.sum())} days in {r.year})", 22, yr.INK2, va="center")
         yr.footer(self.fig, 2, yr.PAGES)
         self.sweep_end = len(self.history) * self.FRAMES_PER_YEAR
+        self.race_start = self.sweep_end + PAUSE
         self.race_frames = r.last_index // self.DAYS_PER_FRAME + 1
-        self.total = self.sweep_end + self.race_frames + 12
+        self.total = self.race_start + self.race_frames + 12
 
     def draw(self, frame: int) -> None:
         r = self.r
@@ -160,7 +164,10 @@ class SeasonalSweep(Animation):
             self.big.set_text(str(self.history[min(frame // self.FRAMES_PER_YEAR, len(self.history) - 1)]))
             self.small.set_text("")
             return
-        upto = min(r.last_index, (frame - self.sweep_end) * self.DAYS_PER_FRAME)
+        if frame < self.race_start:
+            self.big.set_text(f"{self.history[0]}–{self.history[-1]}")
+            return
+        upto = min(r.last_index, (frame - self.race_start) * self.DAYS_PER_FRAME)
         x = days[: upto + 1]
         y = r.current[: upto + 1]
         self.line.set_data(x, y)
@@ -180,6 +187,8 @@ class SeasonalSweep(Animation):
 
 class CalendarToBars(Animation):
     LEFT, RIGHT, TOP, BOTTOM = 120, 1008, 430, 990
+    # The calendar fills in by about frame 30, then holds for PAUSE before the days fly into place.
+    FLY = 30 + PAUSE
 
     def __init__(self, review: Review) -> None:
         r = review
@@ -212,7 +221,7 @@ class CalendarToBars(Animation):
                 "from": yr.anomaly_colour(a, (0.15, 0.5, 1.0, 1.5)),
                 "to": yr.WARM[2] if a >= 0 else yr.COOL[1],
                 "pop": column * 0.45,
-                "fly": 40 + (i / 365) * 70,
+                "fly": self.FLY + (i / 365) * 70,
             })
         self.calendar_label = ax.text(grid_left, grid_top - 18, f"{r.year}", fontsize=24 * 0.72, color=yr.INK2, fontweight="bold")
         self.axis_artists = []
@@ -236,10 +245,10 @@ class CalendarToBars(Animation):
             chip = ax.add_patch(Rectangle((x0 + 4, 1052), width - 8, 10, linewidth=0, color=yr.anomaly_colour(value, (0.15, 0.5, 1.0, 1.5)), alpha=0))
             name = ax.text(x0 + 4, 1072, yr.MONTHS[m], fontsize=18 * 0.72, color=yr.INK2, va="top", alpha=0)
             number = ax.text(x0 + 4, 1098, f"{value:+.1f}°", fontsize=24 * 0.72, color=yr.INK, fontweight="bold", va="top", alpha=0)
-            last_day_fly = 40 + ((yr.MONTH_STARTS[m + 1] - 1) / 365) * 70 + 30
+            last_day_fly = self.FLY + ((yr.MONTH_STARTS[m + 1] - 1) / 365) * 70 + 30
             self.chips.append((last_day_fly, chip, name, number))
         yr.footer(self.fig, 3, yr.PAGES)
-        self.total = 175
+        self.total = self.FLY + 135
 
     def y(self, value: float) -> float:
         return self.TOP + (self.top_v - value) / (self.top_v - self.bottom_v) * (self.BOTTOM - self.TOP)
@@ -256,23 +265,26 @@ class CalendarToBars(Animation):
                 c["patch"].set_facecolor(mix(c["from"], c["to"], fly))
             if fly >= 1 and c["a"] > 0:
                 landed_warm += 1
-        fade = ease_out(progress(frame, 95, 30))
+        fade = ease_out(progress(frame, self.FLY + 55, 30))
         for artist in self.axis_artists:
             artist.set_alpha(fade)
         self.record_label.set_alpha(fade)
-        self.calendar_label.set_alpha(1 - ease_out(progress(frame, 40, 15)))
+        self.calendar_label.set_alpha(1 - ease_out(progress(frame, self.FLY, 15)))
         for start, mark in self.record_marks:
             mark.set_alpha(ease_out(progress(frame, start, 6)))
         for start, chip, name, number in self.chips:
             alpha = ease_out(progress(frame, start, 8))
             for artist in (chip, name, number):
                 artist.set_alpha(alpha)
-        self.counter.set_text(f"{landed_warm} days above normal" if frame >= 40 else "")
+        self.counter.set_text(f"{landed_warm} days above normal" if frame >= self.FLY else "")
 
 
 # --- 04 Stripes: bars become stripes --------------------------------------------------------------
 
 class BarsToStripes(Animation):
+    # The bars and trend line are complete by about frame 98; the stripes form after PAUSE.
+    MORPH = 98 + PAUSE
+
     def __init__(self, review: Review) -> None:
         r = review
         self.r = r
@@ -282,7 +294,11 @@ class BarsToStripes(Animation):
         ax = pixel_axes(self.fig)
         self.values = r.annual.to_numpy()
         n = len(self.values)
-        self.zero, self.scale = 980, 380 / max(0.9, float(np.nanmax(self.values)) + 0.1)
+        # Zero line at y=980: warm bars may rise 380 px, cool bars drop at most 190 px so they stay clear
+        # of the footer (which starts at y=1208).
+        self.zero = 980
+        self.scale = min(380 / max(0.9, float(np.nanmax(self.values)) + 0.1),
+                         190 / max(0.4, abs(float(np.nanmin(self.values))) + 0.05))
         slot = 888 / n
         stripe_w = 936 / n
         self.bars = []
@@ -294,7 +310,7 @@ class BarsToStripes(Animation):
             stripe = (72 + i * stripe_w, 380, stripe_w + 0.6, 600)
             patch = ax.add_patch(Rectangle(bar[:2], 0, 0, linewidth=0, color=bar_colour, zorder=3))
             self.bars.append({"v": v, "bar": bar, "stripe": stripe, "patch": patch, "from": bar_colour, "to": stripe_colour,
-                              "grow": i * 1.3, "morph": 112 + abs(i - n / 2) * 0.6})
+                              "grow": i * 1.3, "morph": self.MORPH + abs(i - n / 2) * 0.6})
         self.axis = [ax.plot([120, 1008], [self.zero] * 2, color="#9aa6b1", linewidth=1.2, zorder=1)[0]]
         for t in (-0.4, 0.4, 0.8):
             yy = self.zero - t * self.scale
@@ -312,7 +328,7 @@ class BarsToStripes(Animation):
                             ax.text(1008, 1006, str(r.year), fontsize=22 * 0.72, color=yr.INK2, va="top", ha="right", alpha=0)]
         self.counter = yr.text(self.fig, 1008, 392, "", 34, yr.INK, "bold", ha="right")
         yr.footer(self.fig, 4, yr.PAGES)
-        self.total = 175
+        self.total = self.MORPH + 63
 
     def draw(self, frame: int) -> None:
         r = self.r
@@ -334,24 +350,26 @@ class BarsToStripes(Animation):
         if draw_trend > 0:
             k = max(2, int(len(self.trend_x) * draw_trend))
             self.trend.set_data(self.trend_x[:k], self.trend_y[:k])
-        fade_out = 1 - ease_out(progress(frame, 108, 14))
+        fade_out = 1 - ease_out(progress(frame, self.MORPH - 4, 14))
         self.trend_label.set_alpha(ease_out(progress(frame, 88, 10)) * fade_out)
         for artist in self.axis:
             if artist is not self.trend_label:
                 artist.set_alpha(fade_out)
         for label in self.year_labels:
-            label.set_alpha(ease_out(progress(frame, 145, 12)))
-        if frame < 112:
+            label.set_alpha(ease_out(progress(frame, self.MORPH + 33, 12)))
+        if frame < self.MORPH:
             i = min(len(r.years) - 1, max(0, grown - 1))
             self.counter.set_text(f"{r.years[i]}  {self.values[i]:+.2f}°")
         else:
-            self.counter.set_alpha(1 - ease_out(progress(frame, 112, 10)))
+            self.counter.set_alpha(1 - ease_out(progress(frame, self.MORPH, 10)))
 
 
 # --- 05 Heatmap: sort into decades ------------------------------------------------------------------
 
 class SortIntoDecades(Animation):
     LEFT, TOP, WIDTH, HEIGHT = 150, 364, 858, 786
+    # The grid has filled by about frame 61; the months sort into decades after PAUSE.
+    FLY = 61 + PAUSE
 
     def __init__(self, review: Review) -> None:
         r = review
@@ -386,7 +404,7 @@ class SortIntoDecades(Animation):
                 sorted_rect = (block_left + col * pitch_x, base - (row + 1) * pitch_y, cell_w, cell_h)
                 patch = ax.add_patch(Rectangle(grid[:2], 0, 0, linewidth=0, color=yr.anomaly_colour(value, yr.Heatmap.EDGES), zorder=3))
                 self.cells.append({"grid": grid, "sorted": sorted_rect, "patch": patch,
-                                   "pop": i * 0.9 + m * 1.2, "fly": 90 + rng.random() * 34})
+                                   "pop": i * 0.9 + m * 1.2, "fly": self.FLY + rng.random() * 34})
             rows = int(np.ceil(len(members) / block_cols))
             max_rows = max(max_rows, rows)
             warm_share = 100 * sum(v > 0 for v, _, _ in members) / max(1, len(members))
@@ -407,7 +425,7 @@ class SortIntoDecades(Animation):
                 self.grid_labels.append(ax.text(self.LEFT - 10, self.TOP + (i + 0.5) * py, str(year), fontsize=18 * 0.72,
                                                 color=yr.INK2, ha="right", va="center"))
         yr.footer(self.fig, 5, yr.PAGES)
-        self.total = 200
+        self.total = self.FLY + 110
 
     @staticmethod
     def decades(years: list[int]) -> list[tuple[str, list[int]]]:
@@ -427,10 +445,10 @@ class SortIntoDecades(Animation):
                 set_rect(c["patch"], scaled(c["grid"], ease_out_back(progress(frame, c["pop"], 8))))
             else:
                 set_rect(c["patch"], lerp_rect(c["grid"], c["sorted"], fly))
-        fade = 1 - ease_out(progress(frame, 88, 14))
+        fade = 1 - ease_out(progress(frame, self.FLY - 2, 14))
         for label in self.grid_labels:
             label.set_alpha(fade)
-        appear = ease_out(progress(frame, 165, 14))
+        appear = ease_out(progress(frame, self.FLY + 75, 14))
         for label in self.labels:
             label.set_alpha(appear)
 

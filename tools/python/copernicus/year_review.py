@@ -21,7 +21,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
+from matplotlib.colors import ListedColormap
 from matplotlib.patches import FancyBboxPatch, Rectangle
+from scipy.ndimage import binary_dilation
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -122,7 +124,7 @@ def axes(fig: plt.Figure, left: float, top: float, width: float, height: float) 
 
 
 def header(fig: plt.Figure, review: Review, title: str, subtitle: str, dark: bool = False) -> None:
-    text(fig, 72, 64, f"SNORKELOLOGY · {review.year} IN REVIEW", 22, "#c9d7e3" if dark else INK2, "bold")
+    text(fig, 72, 64, f"BRITISH AND IRISH SEA TEMPERATURE TRENDS {review.year}", 22, "#c9d7e3" if dark else INK2, "bold")
     text(fig, 72, 110, title, 54, "white" if dark else NAVY, "bold", linespacing=1.15)
     if subtitle:
         text(fig, 72, 250, subtitle, 28, "#dbe5ee" if dark else INK2, linespacing=1.35)
@@ -130,13 +132,15 @@ def header(fig: plt.Figure, review: Review, title: str, subtitle: str, dark: boo
 
 def footer(fig: plt.Figure, page: int, pages: int, dark: bool = False) -> None:
     colour = "#c9d7e3" if dark else INK2
+    logo_size, logo_top = 116, 1208
     if LOGO is not None:
-        logo_ax = fig.add_axes([72 / W, 1 - 1300 / H, 64 / W, 64 / H])
+        logo_ax = fig.add_axes([72 / W, 1 - (logo_top + logo_size) / H, logo_size / W, logo_size / H])
         logo_ax.imshow(LOGO)
         logo_ax.axis("off")
-    text(fig, 152, 1252, "snorkelology.co.uk", 24, "white" if dark else NAVY, "bold")
-    text(fig, 152, 1284, "Coastal Britain & Ireland · Data: E.U. Copernicus Marine Service", 18, colour)
-    text(fig, W - 72, 1268, f"{page}/{pages}", 22, colour, ha="right", va="center")
+    text_x = 72 + logo_size + 24
+    text(fig, text_x, 1236, "snorkelology.co.uk", 28, "white" if dark else NAVY, "bold")
+    text(fig, text_x, 1276, "Data: E.U. Copernicus Marine Service", 19, colour)
+    text(fig, W - 72, 1266, f"{page}/{pages}", 22, colour, ha="right", va="center")
 
 
 def month_axis(ax: plt.Axes, size: float = 20) -> None:
@@ -159,39 +163,79 @@ def save(fig: plt.Figure, path: Path) -> None:
 PAGES = 6
 
 
+# The analysis's own coastal mask: the 0.05 degree cells (48.025-61.975N, 11.975W-3.975E) whose average
+# the slides report, so the outline on the cover is exactly the water being measured.
+COASTAL_MASK_KEY = "mask_90acfb5a108e5f6d"
+MAX_COASTAL_LONGITUDE = 2.5
+
+
+def coastal_outline() -> np.ndarray | None:
+    path = plot.ASSETS_DIR / "coastal_masks.npz"
+    if not path.exists():
+        return None
+    with np.load(path) as masks:
+        if COASTAL_MASK_KEY not in masks:
+            return None
+        mask = masks[COASTAL_MASK_KEY].astype(bool)
+    # The same longitude cut the analysis applies (01_update_processed.MAX_COASTAL_LONGITUDE).
+    lons = -11.975 + 0.05 * np.arange(mask.shape[1])
+    mask &= (lons <= MAX_COASTAL_LONGITUDE)[None, :]
+    # One cell is under a pixel at this size; thicken the band so the coastline reads clearly.
+    return binary_dilation(mask, iterations=2)
+
+
+def draw_coastal_outline(fig: plt.Figure, left: float, top: float, width: float, height: float, colour: str) -> bool:
+    mask = coastal_outline()
+    if mask is None:
+        return False
+    ax = axes(fig, left, top, width, height)
+    ax.patch.set_alpha(0)
+    # Rows run south to north; a degree of longitude is cos(latitude) as long as a degree of latitude.
+    ax.imshow(np.ma.masked_where(~mask, mask), origin="lower", cmap=ListedColormap([colour]),
+              interpolation="antialiased", aspect=1 / np.cos(np.deg2rad(55)))
+    ax.set_xticks([])
+    ax.set_yticks([])
+    return True
+
+
 def slide_cover(review: Review, out: Path) -> None:
     fig = new_figure(NAVY)
     header(fig, review, f"{review.year}: a year in\ncoastal sea temperature", "", dark=True)
+    if draw_coastal_outline(fig, 801, 30, 207, 286, WARM[1]):
+        text(fig, 904, 322, "The coastal waters measured", 16, "#c9d7e3", ha="center")
     year_anomaly = float(review.annual[review.year])
+    baseline = f"{review.chart['baselineStartYear']}–{review.chart['baselineEndYear']}"
+    # Reads "2nd warmest year in 45 years of records (1982-2026)": a rank within the record, so it cannot
+    # be taken to mean the first year of the record was warmer.
     facts = [
-        (f"{ordinal_word(review.year_rank)}", f"warmest year since {review.years[0]}\n({year_anomaly:+.2f}°C on average, {review.to_date})"),
+        ("Record" if review.year_rank == 1 else plot.ordinal(review.year_rank),
+         f"warmest year in {len(review.years)} years\nof records ({review.years[0]}–{review.year})\n"
+         f"{year_anomaly:+.2f}°C above the {baseline}\naverage ({review.to_date})"),
         (f"{review.chart['daysAboveNormal']}", f"of {review.chart['daysWithData']} days were warmer than\nthe 1982–2011 average"),
         (f"{int(review.record.sum())}", "days were the warmest\non record for their date"),
     ]
-    y = 300
+    y, box_height = 360, 210
     for big, label in facts:
-        fig.patches.append(FancyBboxPatch((72 / W, 1 - (y + 230) / H), (W - 144) / W, 230 / H,
+        fig.patches.append(FancyBboxPatch((72 / W, 1 - (y + box_height) / H), (W - 144) / W, box_height / H,
                                           boxstyle="round,pad=0,rounding_size=0.02", transform=fig.transFigure,
                                           facecolor="#284d6e", edgecolor="none"))
-        text(fig, 112, y + 115, big, 96, "white", "bold", va="center")
-        text(fig, 420, y + 115, label, 30, "#e6eef5", va="center", linespacing=1.35)
-        y += 254
-    strip = axes(fig, 72, 1068, W - 144, 110)
+        # As large as fits the 290 px left of the label (bold Liberation Sans is about 0.6 em per character).
+        size = min(140, 290 / (0.6 * len(big)))
+        text(fig, 112, y + box_height / 2, big, size, "white", "bold", va="center")
+        text(fig, 420, y + box_height / 2, label, 30, "#e6eef5", va="center", linespacing=1.3)
+        y += box_height + 20
+    strip = axes(fig, 72, 1052, W - 144, 90)
     strip.set_xlim(0, len(review.years))
     strip.set_ylim(0, 1)
     strip.set_xticks([])
     strip.set_yticks([])
     for i, value in enumerate(review.annual.to_numpy()):
         strip.add_patch(Rectangle((i, 0), 1.02, 1, facecolor=anomaly_colour(value, Stripes.EDGES), linewidth=0))
-    text(fig, 72, 1188, str(review.years[0]), 20, "#c9d7e3")
-    text(fig, W - 72, 1188, str(review.year), 20, "#c9d7e3", ha="right")
+    text(fig, 72, 1152, str(review.years[0]), 20, "#c9d7e3")
+    text(fig, W - 72, 1152, str(review.year), 20, "#c9d7e3", ha="right")
     footer(fig, 1, PAGES, dark=True)
     save(fig, out / "01-cover.png")
     plt.close(fig)
-
-
-def ordinal_word(rank: int) -> str:
-    return {1: "Warmest", 2: "2nd", 3: "3rd"}.get(rank, plot.ordinal(rank))
 
 
 class Seasonal:
@@ -328,7 +372,8 @@ class Stripes:
         ax.set_axisbelow(True)
         self.trend = ax.plot([], [], color=INK, linewidth=2, linestyle=(0, (5, 4)))[0]
         self.trend_label = text(self.fig, 120, 812, "", 22, INK)
-        self.counter = text(self.fig, 1008, 812, "", 28, INK, "bold", ha="right")
+        # Above the chart, so it stays clear of the tallest (latest) bars.
+        self.counter = text(self.fig, 1008, 762, "", 28, INK, "bold", ha="right")
         self.ax = ax
         footer(self.fig, 4, PAGES)
 
