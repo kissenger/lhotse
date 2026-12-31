@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from typing import NamedTuple
 
 import copernicusmarine
 import numpy as np
@@ -28,6 +29,10 @@ LEGACY_MASK_CACHE_FILE = PROCESSED_DIR / "coastal_masks.npz"
 LOCAL_SEED_DIR = SERVER_DIR.parent / "_processed"
 LAST_MY_NEW_COUNT = 0
 LAST_NRT_NEW_COUNT = 0
+# Set by main() for the wrapper: an MY failure must not be silent, but it
+# should not block the NRT update either.
+LAST_MY_ERROR: str | None = None
+LAST_MY_DATASET_END: str | None = None
 
 MY_DATASET_ID = "cmems-IFREMER-ATL-SST-L4-REP-OBS_FULL_TIME_SERIE"
 NRT_DATASET_ID = "IFREMER-ATL-SST-L4-NRT-OBS_FULL_TIME_SERIE"
@@ -48,6 +53,18 @@ REQUIRED_DIAGNOSTIC_KEYS = (
     "nrt_to_my_correction_slope",
     "nrt_to_my_correction_intercept_degC",
 )
+OPTIONAL_DIAGNOSTIC_KEYS = (
+    "nrt_to_my_correction_fitted_through",
+    "nrt_to_my_correction_fit_days",
+    "my_dataset_end",
+)
+
+# Refit the NRT->MY correction only on a long overlap (at least half a year,
+# so the fit sees a good part of the seasonal cycle), and reject implausible
+# coefficients rather than corrupt the series with them.
+MIN_REFIT_OVERLAP_DAYS = 180
+REFIT_SLOPE_RANGE = (0.9, 1.1)
+REFIT_MAX_ABS_INTERCEPT_DEGC = 1.5
 
 
 def _prepare_directories() -> None:
@@ -284,6 +301,29 @@ def _get_series_end_date(default_fallback: pd.Timestamp) -> pd.Timestamp:
     return default_fallback
 
 
+def _dataset_time_end(dataset_id: str) -> pd.Timestamp:
+    """Last day of DOWNLOAD_VARIABLE in the catalogue, across every version and service."""
+    description = copernicusmarine.describe(dataset_id=dataset_id, disable_progress_bar=True)
+    latest_ms: float | None = None
+    for product in description.products:
+        for dataset in product.datasets:
+            if dataset.dataset_id != dataset_id:
+                continue
+            for version in dataset.versions:
+                for part in version.parts:
+                    for service in part.services:
+                        for variable in service.variables:
+                            if variable.short_name != DOWNLOAD_VARIABLE:
+                                continue
+                            for coordinate in variable.coordinates:
+                                value = coordinate.maximum_value
+                                if coordinate.coordinate_id == "time" and isinstance(value, (int, float)):
+                                    latest_ms = value if latest_ms is None else max(latest_ms, value)
+    if latest_ms is None:
+        raise RuntimeError(f"Copernicus catalogue gives no time coverage for {dataset_id}")
+    return pd.Timestamp(latest_ms, unit="ms").normalize()
+
+
 def _download_source(
     label: str,
     dataset_id: str,
@@ -313,12 +353,6 @@ def _download_source(
             output_directory=str(RAW_DIR),
         )
     except Exception as exc:
-        if label.upper() == "MY":
-            warn(
-                f"Notice: MY dataset ({dataset_id}) query from {request_start.date()} "
-                f"to {request_end.date()} returned no coverage. Skipping MY update."
-            )
-            return None
         raise RuntimeError(
             f"Copernicus subset failed for {label} ({dataset_id}) "
             f"from {request_start.date()} to {request_end.date()}"
@@ -335,10 +369,9 @@ def _download_source(
                 output_file.unlink(missing_ok=True)
                 return None
             actual_start = pd.Timestamp(times.min()).normalize()
-            actual_end = pd.Timestamp(times.max()).normalize()
-    except Exception:
+    except Exception as exc:
         output_file.unlink(missing_ok=True)
-        return None
+        raise RuntimeError(f"Could not read the downloaded {label} file {output_file.name}") from exc
 
     if actual_start > request_start:
         raise RuntimeError(
@@ -394,7 +427,9 @@ def _minimal_diagnostics(diagnostics: dict[str, object]) -> dict[str, object]:
     missing = [key for key in REQUIRED_DIAGNOSTIC_KEYS if diagnostics.get(key) is None]
     if missing:
         raise ValueError(f"Diagnostics are missing required fields: {', '.join(missing)}")
-    return {key: diagnostics[key] for key in REQUIRED_DIAGNOSTIC_KEYS}
+    kept = {key: diagnostics[key] for key in REQUIRED_DIAGNOSTIC_KEYS}
+    kept.update({key: diagnostics[key] for key in OPTIONAL_DIAGNOSTIC_KEYS if diagnostics.get(key) is not None})
+    return kept
 
 
 def _diagnostic_day(diagnostics: dict[str, object], key: str) -> pd.Timestamp:
@@ -405,6 +440,64 @@ def _diagnostic_day(diagnostics: dict[str, object], key: str) -> pd.Timestamp:
     return pd.Timestamp(parsed).normalize()
 
 
+class MergeResult(NamedTuple):
+    series: xr.DataArray
+    last_my_day: pd.Timestamp
+    last_nrt_day: pd.Timestamp | None
+    my_added: int
+    nrt_added: int
+    slope: float
+    intercept: float
+    refit_days: int | None = None
+
+
+def _refit_correction(
+    stored_nrt: pd.Series,
+    my_values: pd.Series,
+    slope: float,
+    intercept: float,
+) -> tuple[float, float, int | None]:
+    """Refit the NRT->MY correction on days that now have both.
+
+    stored_nrt holds NRT values already corrected with (slope, intercept), so
+    the raw NRT values are recovered by inverting that correction. Returns the
+    coefficients to use from now on, and the overlap length if they changed.
+    """
+    paired = pd.concat({"stored": stored_nrt, "my": my_values}, axis=1, join="inner").dropna()
+    days = len(paired)
+    if days == 0:
+        return slope, intercept, None
+
+    residual_old = paired["my"] - paired["stored"]
+    info(
+        f"NRT vs reprocessed over {days} overlapping days with the current correction: "
+        f"mean {residual_old.mean():+.3f} degC, RMS {np.sqrt((residual_old ** 2).mean()):.3f} degC"
+    )
+    if days < MIN_REFIT_OVERLAP_DAYS:
+        info(f"Keeping the NRT correction: {days} days is under the {MIN_REFIT_OVERLAP_DAYS}-day minimum for a refit")
+        return slope, intercept, None
+
+    raw = (paired["stored"] - intercept) / slope
+    new_slope, new_intercept = (float(c) for c in np.polyfit(raw, paired["my"], 1))
+    if not (
+        REFIT_SLOPE_RANGE[0] <= new_slope <= REFIT_SLOPE_RANGE[1]
+        and abs(new_intercept) <= REFIT_MAX_ABS_INTERCEPT_DEGC
+    ):
+        warn(
+            f"Rejected NRT correction refit (slope {new_slope:.4f}, intercept {new_intercept:+.4f} degC) "
+            f"as implausible; keeping slope {slope:.4f}, intercept {intercept:+.4f} degC"
+        )
+        return slope, intercept, None
+
+    residual_new = paired["my"] - (raw * new_slope + new_intercept)
+    pass_(
+        f"Refitted NRT correction on {days} days: slope {slope:.4f} -> {new_slope:.4f}, "
+        f"intercept {intercept:+.4f} -> {new_intercept:+.4f} degC, "
+        f"RMS {np.sqrt((residual_old ** 2).mean()):.3f} -> {np.sqrt((residual_new ** 2).mean()):.3f} degC"
+    )
+    return new_slope, new_intercept, days
+
+
 def _merge_updates(
     existing: xr.DataArray,
     my_new: xr.DataArray,
@@ -412,11 +505,12 @@ def _merge_updates(
     last_my_day: pd.Timestamp,
     slope: float,
     intercept: float,
-) -> tuple[xr.DataArray, pd.Timestamp, pd.Timestamp | None, int, int]:
+) -> MergeResult:
     values = existing.to_series().astype(np.float64)
     updated_last_my = last_my_day
     my_added_count = 0
     nrt_added_count = 0
+    refit_days: int | None = None
 
     if my_new.sizes.get("time", 0):
         # Days after last_my_day hold bias-corrected NRT values; reprocessed (MY)
@@ -424,9 +518,18 @@ def _merge_updates(
         my_values = my_new.to_series().dropna()
         my_new_values = my_values[my_values.index > last_my_day]
         if not my_new_values.empty:
+            new_slope, new_intercept, refit_days = _refit_correction(
+                values[values.index > last_my_day], my_new_values, slope, intercept
+            )
             values = pd.concat([values.drop(my_new_values.index, errors="ignore"), my_new_values])
             updated_last_my = max(updated_last_my, pd.Timestamp(my_new_values.index.max()).normalize())
             my_added_count = int(my_new_values.size)
+
+            if refit_days is not None:
+                # Re-correct the NRT days still in use with the new coefficients.
+                still_nrt = values.index > updated_last_my
+                values[still_nrt] = ((values[still_nrt] - intercept) / slope) * new_slope + new_intercept
+                slope, intercept = new_slope, new_intercept
 
     last_nrt_used: pd.Timestamp | None = None
     if nrt_new.sizes.get("time", 0):
@@ -460,7 +563,16 @@ def _merge_updates(
         name="uk_sst_daily_mean_continuous_degC",
         attrs={"units": "degC"},
     )
-    return updated, updated_last_my, last_nrt_used, my_added_count, nrt_added_count
+    return MergeResult(
+        series=updated,
+        last_my_day=updated_last_my,
+        last_nrt_day=last_nrt_used,
+        my_added=my_added_count,
+        nrt_added=nrt_added_count,
+        slope=slope,
+        intercept=intercept,
+        refit_days=refit_days,
+    )
 
 
 def _save_daily_atomic(daily: xr.DataArray) -> None:
@@ -509,8 +621,42 @@ def _save_diagnostics_atomic(diagnostics: dict[str, object]) -> None:
     temporary_file.replace(SUMMARY_FILE)
 
 
+def _fetch_my_update(
+    last_my_day: pd.Timestamp,
+    end_day: pd.Timestamp,
+    bounds: dict[str, float],
+) -> tuple[xr.DataArray, pd.Timestamp | None, str | None]:
+    """Fetch reprocessed days after last_my_day, if the catalogue has any.
+
+    Returns (new values, dataset end, error). Errors are returned rather than
+    raised so the NRT update still runs; main() reports them to the wrapper.
+    """
+    empty = xr.DataArray([], dims=("time",), coords={"time": []})
+    try:
+        dataset_end = _dataset_time_end(MY_DATASET_ID)
+        if dataset_end <= last_my_day:
+            info(f"No new reprocessed (MY) data: the dataset still ends {dataset_end.date()}")
+            return empty, dataset_end, None
+        info(f"Reprocessed (MY) data now extends to {dataset_end.date()}; fetching from {(last_my_day + pd.Timedelta(days=1)).date()}")
+        my_new = _fetch_new_daily_values(
+            "MY",
+            MY_DATASET_ID,
+            last_my_day,
+            MY_COASTAL_DISTANCE_CELLS,
+            min(end_day, dataset_end),
+            bounds,
+        )
+        return my_new, dataset_end, None
+    except Exception as exc:
+        cause = f"{exc} ({exc.__cause__})" if exc.__cause__ else str(exc)
+        warn(f"Reprocessed (MY) update failed: {cause}")
+        return empty, None, cause
+
+
 def main() -> bool:
-    global LAST_MY_NEW_COUNT, LAST_NRT_NEW_COUNT
+    global LAST_MY_NEW_COUNT, LAST_NRT_NEW_COUNT, LAST_MY_ERROR, LAST_MY_DATASET_END
+    LAST_MY_NEW_COUNT = LAST_NRT_NEW_COUNT = 0
+    LAST_MY_ERROR = LAST_MY_DATASET_END = None
 
     load_dotenv()
     _prepare_directories()
@@ -524,14 +670,10 @@ def main() -> bool:
     series_end_day = _get_series_end_date(default_fallback=last_my_day)
 
     _login()
-    my_new = _fetch_new_daily_values(
-        "MY",
-        MY_DATASET_ID,
-        last_my_day,
-        MY_COASTAL_DISTANCE_CELLS,
-        end_day,
-        bounds,
-    )
+    my_new, my_dataset_end, LAST_MY_ERROR = _fetch_my_update(last_my_day, end_day, bounds)
+    if my_dataset_end is not None:
+        LAST_MY_DATASET_END = my_dataset_end.strftime("%Y-%m-%d")
+        diagnostics["my_dataset_end"] = LAST_MY_DATASET_END
 
     nrt_start_day = max(last_my_day, series_end_day - pd.Timedelta(days=1))
     nrt_new = _fetch_new_daily_values(
@@ -546,6 +688,7 @@ def main() -> bool:
     my_fetched_count = int(my_new.sizes.get("time", 0))
     nrt_fetched_count = int(nrt_new.sizes.get("time", 0))
     if my_fetched_count == 0 and nrt_fetched_count == 0:
+        _save_diagnostics_atomic(_minimal_diagnostics(diagnostics))
         pass_("No new MY or NRT daily data is available.")
         return False
 
@@ -554,7 +697,7 @@ def main() -> bool:
 
     slope = float(diagnostics.get("nrt_to_my_correction_slope", 1.0))
     intercept = float(diagnostics.get("nrt_to_my_correction_intercept_degC", 0.0))
-    updated, updated_last_my, last_nrt_used, my_new_count, nrt_new_count = _merge_updates(
+    result = _merge_updates(
         existing,
         my_new,
         nrt_new,
@@ -562,19 +705,24 @@ def main() -> bool:
         slope,
         intercept,
     )
-    LAST_MY_NEW_COUNT = my_new_count
-    LAST_NRT_NEW_COUNT = nrt_new_count
-    _save_daily_atomic(updated)
+    LAST_MY_NEW_COUNT = result.my_added
+    LAST_NRT_NEW_COUNT = result.nrt_added
+    _save_daily_atomic(result.series)
 
-    diagnostics["last_my_day_used"] = updated_last_my.strftime("%Y-%m-%d")
-    if last_nrt_used is not None:
-        diagnostics["last_nrt_day_used"] = last_nrt_used.strftime("%Y-%m-%d")
+    diagnostics["last_my_day_used"] = result.last_my_day.strftime("%Y-%m-%d")
+    if result.last_nrt_day is not None:
+        diagnostics["last_nrt_day_used"] = result.last_nrt_day.strftime("%Y-%m-%d")
+    if result.refit_days is not None:
+        diagnostics["nrt_to_my_correction_slope"] = result.slope
+        diagnostics["nrt_to_my_correction_intercept_degC"] = result.intercept
+        diagnostics["nrt_to_my_correction_fitted_through"] = result.last_my_day.strftime("%Y-%m-%d")
+        diagnostics["nrt_to_my_correction_fit_days"] = result.refit_days
     _save_diagnostics_atomic(_minimal_diagnostics(diagnostics))
 
     pass_("Incremental daily SST update complete")
-    info(f"MY days added: {my_new_count}")
-    info(f"NRT days added: {nrt_new_count}")
-    info(f"Series end: {pd.Timestamp(updated['time'].values[-1]).strftime('%Y-%m-%d')}")
+    info(f"MY days added: {result.my_added}")
+    info(f"NRT days added: {result.nrt_added}")
+    info(f"Series end: {pd.Timestamp(result.series['time'].values[-1]).strftime('%Y-%m-%d')}")
     info(f"Processed series: {DAILY_SERIES_FILE}")
     return True
 

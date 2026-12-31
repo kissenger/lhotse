@@ -62,12 +62,17 @@ def _write_log_file(lines: list[str]) -> None:
         handle.write("\n".join(lines) + "\n")
 
 
-def _write_success_log(my_new_count: int, nrt_new_count: int) -> None:
+def _write_success_log(my_new_count: int, nrt_new_count: int, my_dataset_end: str | None) -> None:
+    # Warnings and refit results go to the app log too: a successful run must
+    # not hide them, which is how a stalled MY dataset went unnoticed.
+    notable = [line for line in _LOG_BUFFER if re.search(r"\[(WARN|FAIL)\]|NRT correction|NRT vs reprocessed", strip_ansi(line))]
+    my_note = f" (reprocessed data ends {my_dataset_end})" if my_dataset_end else ""
     line = format_line(
         "PASS",
-        f"Daily SST update complete with {my_new_count} MY days added and {nrt_new_count} NRT days added to the record.",
+        f"Daily SST update complete with {my_new_count} MY days added and {nrt_new_count} NRT days added "
+        f"to the record{my_note}.",
     )
-    _write_log_file([f"{_LEVEL_COLOURS['PASS']}{line}{_RESET}"])
+    _write_log_file([*notable, f"{_LEVEL_COLOURS['PASS']}{line}{_RESET}"])
 
 
 def _write_failure_log(trace: str) -> None:
@@ -187,11 +192,20 @@ def main() -> None:
             "PASS",
             f"Daily SST update complete with {my_new_count} new MY and {nrt_new_count} new NRT data points.",
         )
-        _write_success_log(my_new_count, nrt_new_count)
+        _write_success_log(my_new_count, nrt_new_count, getattr(module, "LAST_MY_DATASET_END", None))
     except Exception as exc:
         _write_log_line("FAIL", str(exc))
         _write_failure_log(traceback.format_exc())
         raise
+
+    # The NRT update and outputs are published; now fail the run so the
+    # maintenance job reports and emails an MY problem instead of hiding it.
+    my_error = getattr(module, "LAST_MY_ERROR", None)
+    if my_error:
+        message = f"Reprocessed (MY) update failed; NRT update and outputs completed. {my_error}"
+        _write_log_line("FAIL", message)
+        _write_log_file([format_line("FAIL", message)])
+        sys.exit(1)
 
 
 if __name__ == "__main__":
