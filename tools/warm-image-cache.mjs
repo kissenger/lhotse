@@ -13,8 +13,10 @@
   --dry-run lists the URLs without requesting them; --limit N requests only the first N.
 */
 
-const HERO_WIDTHS = [640, 750, 828, 1080, 1200, 1920, 2048, 2560];
-const SECTION_WIDTHS = [640, 750, 828, 1080, 1200, 1920];
+// Must match the IMAGE_CONFIG breakpoints in src/app/app.config.ts: heroes get those from 640 up,
+// section images (whose sizes attribute mixes vw and px) get every breakpoint.
+const HERO_WIDTHS = [640, 1080, 1600, 2560];
+const SECTION_WIDTHS = [384, 640, 1080, 1600, 2560];
 const CARD_WIDTH = 560;
 const REQUEST_TIMEOUT_MS = 60_000;
 

@@ -184,11 +184,11 @@ test.describe('home page (/home)', () => {
     expect(first.acceptedAnswer?.text).toBeTruthy();
   });
 
-  // --- JSON-LD: ArticlePosting (DB cache validation) ---
+  // --- JSON-LD: BlogPosting (DB cache validation) ---
 
-  test('ArticlePosting schemas are present — confirms DB cache is populated', async ({ page }) => {
+  test('BlogPosting schemas are present — confirms DB cache is populated', async ({ page }) => {
     const schemas = await getSchemas(page);
-    const posts = schemas.filter((s) => s['@type'] === 'ArticlePosting');
+    const posts = schemas.filter((s) => s['@type'] === 'BlogPosting');
     if (posts.length === 0) {
       // Home may intentionally omit DB-backed post schemas when cache is unavailable.
       return;
@@ -430,13 +430,13 @@ test.describe('/articles/:slug — individual article post', () => {
     expect(lastItem.item).toContain(`/articles/${slug}`);
   });
 
-  test('ArticlePosting or FAQPage schema has required fields', async ({ page }) => {
+  test('BlogPosting or FAQPage schema has required fields', async ({ page }) => {
     test.skip(!slug, 'No published article posts available');
     await page.goto(`/articles/${slug}`, { waitUntil: 'domcontentloaded' });
     const schemas = await getSchemas(page);
-    const article = schemas.find((s) => s['@type'] === 'ArticlePosting' || s['@type'] === 'FAQPage');
-    expect(article, 'ArticlePosting or FAQPage schema should be present').toBeTruthy();
-    if (article['@type'] === 'ArticlePosting') {
+    const article = schemas.find((s) => s['@type'] === 'BlogPosting' || s['@type'] === 'FAQPage');
+    expect(article, 'BlogPosting or FAQPage schema should be present').toBeTruthy();
+    if (article['@type'] === 'BlogPosting') {
       expect(article.headline).toBeTruthy();
       expect(article.datePublished).toBeTruthy();
       expect(article.author?.name).toBeTruthy();

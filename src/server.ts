@@ -187,6 +187,57 @@ function getSimplePageSeoPayload(
   };
 }
 
+/** A search-result-length summary: whole words, at most `max` characters, with an ellipsis if cut. */
+function summariseForMeta(text: string, max = 155): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:.\-–—]+$/, '')}…`;
+}
+
+const LIVE_SST_ARTICLE_SLUG = 'live-britain-and-ireland-coastal-sea-temperatures';
+
+/** The nightly pipeline's summary, for the live sea-temperature page's SEO; null if unavailable. */
+async function readLiveSstSummary(): Promise<CurrentTemperatureSummary | null> {
+  try {
+    const summary = JSON.parse(await readFile(await copernicusResultFile('current-sea-temperature.json'), 'utf-8')) as unknown;
+    return isCurrentTemperatureSummary(summary) ? summary : null;
+  } catch {
+    return null;
+  }
+}
+
+/** schema.org Dataset for the live page, so the daily series can appear in Google Dataset Search. */
+function liveSstDatasetSchema(articleUrl: string, summary: CurrentTemperatureSummary) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Dataset',
+    name: 'Daily coastal sea temperature around Britain and Ireland',
+    description: 'Area-weighted daily mean sea surface temperature of the coastal waters of Britain and Ireland, '
+      + `from 1982 to the latest day, with the ${summary.baselineStartYear}-${summary.baselineEndYear} daily average `
+      + 'and normal range. Updated daily from E.U. Copernicus Marine Service data (ESA SST CCI reprocessed and '
+      + 'OSTIA near-real-time analyses).',
+    url: articleUrl,
+    keywords: ['sea surface temperature', 'UK sea temperature', 'coastal waters', 'Britain', 'Ireland', 'marine heatwave'],
+    creator: { '@type': 'Organization', name: 'Snorkelology', url: SITE_URL },
+    isBasedOn: ['https://doi.org/10.48670/moi-00169', 'https://doi.org/10.48670/moi-00165'],
+    temporalCoverage: `1982-01-01/${summary.observationDate}`,
+    dateModified: summary.generatedAt,
+    spatialCoverage: {
+      '@type': 'Place',
+      name: 'Coastal waters of Britain and Ireland',
+      geo: { '@type': 'GeoShape', box: '48.0 -12.0 62.0 4.0' }
+    },
+    variableMeasured: 'Sea surface temperature (degrees Celsius)',
+    distribution: [{
+      '@type': 'DataDownload',
+      encodingFormat: 'application/json',
+      contentUrl: `${SITE_URL}/api/copernicus/chart-data`
+    }]
+  };
+}
+
 function stripHtmlAndMarkdown(value: string): string {
   return value
     // Preserve link text but remove markdown link syntax and images.
@@ -1927,8 +1978,9 @@ async function getArticleSeoPayload(slug: string): Promise<SeoPayload | null> {
   const isReviewType = post.type === 'review';
   const reviewModel = (post as any).review || {};
   const reviewSnippet = typeof reviewModel.performanceNotes === 'string' ? reviewModel.performanceNotes : '';
-  const rawDescription = (isReviewType ? (reviewSnippet || post.intro || post.subtitle) : (post.intro || post.subtitle)) || '';
-  const description = stripHtmlAndMarkdown(rawDescription).slice(0, 300).trim();
+  // The subtitle is written as a summary, so it makes the better search snippet; the intro is the fallback.
+  const rawDescription = (isReviewType ? (reviewSnippet || post.subtitle || post.intro) : (post.subtitle || post.intro)) || '';
+  const description = summariseForMeta(stripHtmlAndMarkdown(rawDescription));
 
   const hasGeneratedOgImage = await generatedOgImageExists(slug);
   const imageUrl = seoImageUrl(hasGeneratedOgImage
@@ -1949,7 +2001,10 @@ async function getArticleSeoPayload(slug: string): Promise<SeoPayload | null> {
   const isProductReview = isReviewType && !isFaqType && reviewKind === 'product';
   const isBookReview = isReviewType && !isFaqType && reviewKind === 'book';
   const publishedIso = new Date(post.createdAt || new Date()).toISOString();
-  const modifiedIso = new Date(post.updatedAt || post.createdAt || new Date()).toISOString();
+  const postModifiedIso = new Date(post.updatedAt || post.createdAt || new Date()).toISOString();
+  const liveSst = slug === LIVE_SST_ARTICLE_SLUG ? await readLiveSstSummary() : null;
+  // The live sea-temperature page changes whenever its data does, not only when its text is edited.
+  const modifiedIso = liveSst && liveSst.generatedAt > postModifiedIso ? liveSst.generatedAt : postModifiedIso;
   const authorName = post.author || 'Snorkelology';
   const articleUrl = `${SITE_URL}/articles/${slug}`;
   const seoOnlyArticleKeywords = ['snorkelling', 'british snorkelling', 'snorkelling guide'];
@@ -1985,7 +2040,7 @@ async function getArticleSeoPayload(slug: string): Promise<SeoPayload | null> {
   // Fix 4: add url, publisher, mainEntityOfPage; Fix 7: FAQ uses 'article' ogType
   const baseArticlePostingSchema = {
     '@context': 'https://schema.org',
-    '@type': 'ArticlePosting',
+    '@type': 'BlogPosting',
     headline: post.title,
     description,
     keywords: schemaKeywordsCsv,
@@ -1994,7 +2049,9 @@ async function getArticleSeoPayload(slug: string): Promise<SeoPayload | null> {
     mainEntityOfPage: { '@type': 'WebPage', '@id': articleUrl },
     datePublished: publishedIso,
     dateModified: modifiedIso,
-    author: { '@type': 'Person', name: authorName },
+    author: post.author
+      ? { '@type': 'Person', name: authorName }
+      : { '@type': 'Organization', name: 'Snorkelology', url: SITE_URL },
     publisher: {
       '@type': 'Organization',
       name: 'Snorkelology',
@@ -2140,7 +2197,7 @@ async function getArticleSeoPayload(slug: string): Promise<SeoPayload | null> {
     ogType: 'article',  // Fix 7: always 'article' for individual posts
     ogImage: imageUrl,
     twitterImage: imageUrl,  // Fix 2: use article image for Twitter
-    schemas: [breadcrumbSchema, ...primarySchemas, ...reviewSchemas, ...videoSchemas],
+    schemas: [breadcrumbSchema, ...primarySchemas, ...reviewSchemas, ...videoSchemas, ...(liveSst ? [liveSstDatasetSchema(articleUrl, liveSst)] : [])],
     metaTags: [
       { key: 'name', keyValue: 'robots', content: 'index,follow,max-image-preview:large' },
       { key: 'property', keyValue: 'og:site_name', content: 'Snorkelology' },

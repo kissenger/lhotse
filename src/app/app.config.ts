@@ -37,9 +37,11 @@ export const appConfig: ApplicationConfig = {
     { provide: HTTP_INTERCEPTORS, useClass: TokenInterceptor, multi: true},
     { provide: HTTP_INTERCEPTORS, useClass: HttpErrorInterceptor, multi: true},
     {
-      // Angular's default widths, but topping out at 2560 (the size of the article photos) instead of 3840.
+      // Few widths on purpose: Cloudflare resizes and caches each width separately in each data centre, and
+      // a first-time resize is slow, so fewer sizes means more cache hits. Hero images (sizes="100vw") get
+      // 640 and up; section images get all five. Keep tools/warm-image-cache.mjs in step with this list.
       provide: IMAGE_CONFIG,
-      useValue: { breakpoints: [16, 32, 48, 64, 96, 128, 256, 384, 640, 750, 828, 1080, 1200, 1920, 2048, 2560] }
+      useValue: { breakpoints: [384, 640, 1080, 1600, 2560] }
     },
     {
       provide: IMAGE_LOADER,

@@ -60,6 +60,36 @@ require_cmd() {
   command -v "$1" >/dev/null 2>&1 || fail "required command not found: $1"
 }
 
+# Pages cached just before a deploy (nginx keeps them up to ~7 minutes) still name the previous
+# build's JS/CSS. The build empties dist/, so keep the previous build's files (hashed names, so they
+# never clash with new ones) and put back any the new build did not produce; prune them after 14 days.
+PREVIOUS_ASSETS_DIR="${HOME}/.deploy-previous-assets/${1:-unknown}"
+ASSET_RETENTION_DAYS=14
+
+stash_previous_assets() {
+  local browser_dir="${DEPLOY_ROOT}/dist/browser"
+  rm -rf "${PREVIOUS_ASSETS_DIR}"
+  mkdir -p "${PREVIOUS_ASSETS_DIR}"
+  if [[ -d "${browser_dir}" ]]; then
+    find "${browser_dir}" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -exec cp -p {} "${PREVIOUS_ASSETS_DIR}/" \; || true
+  fi
+  log "Kept $(find "${PREVIOUS_ASSETS_DIR}" -type f | wc -l) JS/CSS files from the previous build"
+}
+
+restore_previous_assets() {
+  local browser_dir="${DEPLOY_ROOT}/dist/browser"
+  [[ -d "${PREVIOUS_ASSETS_DIR}" && -d "${browser_dir}" ]] || return 0
+  local restored=0 file
+  for file in "${PREVIOUS_ASSETS_DIR}"/*; do
+    [[ -f "${file}" ]] || continue
+    if [[ ! -e "${browser_dir}/$(basename "${file}")" ]]; then
+      cp -p "${file}" "${browser_dir}/" && restored=$((restored + 1))
+    fi
+  done
+  find "${browser_dir}" -maxdepth 1 -type f \( -name '*.js' -o -name '*.css' \) -mtime +"${ASSET_RETENTION_DAYS}" -delete || true
+  log "Restored ${restored} JS/CSS files from the previous build for pages still cached"
+}
+
 run_angular_build() {
   local branch="$1"
   local node_mem_mb="$2"
@@ -227,6 +257,8 @@ npm install
 
 refresh_python_environment
 
+stash_previous_assets
+
 log "Running: npm run build:${TARGET_BRANCH}"
 # Keep the default high enough for a 4 GB Raspberry Pi, with a lower retry fallback.
 BUILD_NODE_MEMORY_MB="${NODE_BUILD_MEMORY_MB:-2048}"
@@ -246,6 +278,8 @@ else
     fail "build failed with exit ${BUILD_EXIT_CODE}"
   fi
 fi
+
+restore_previous_assets
 
 log "Running: pm2 restart snorkelology_${TARGET_BRANCH}"
 pm2 restart "snorkelology_${TARGET_BRANCH}"
