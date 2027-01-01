@@ -8,7 +8,8 @@ import rateLimit from 'express-rate-limit';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { NewsletterSettingsModel, SubscriberModel } from '../schema/subscriber';
 import { requireAdmin, verifyToken } from './server-auth';
-import { GMAIL_USER, isPermanentMailError, sendMail } from './server-mail';
+import { GMAIL_USER, isPermanentMailError, recordMailFailure, sendMail } from './server-mail';
+import { MailFailureModel } from '../schema/mail-failure';
 import { shopItems as shopItemsConfig } from './environments/environment._shopItems';
 import {
   confirmationEmail, CONSENT_VERSION, contentTodos, EmailContent, guideAgainEmail, isNewsletterSource,
@@ -221,7 +222,8 @@ async function handleSignup(email: string, source: string, origin: string): Prom
     requestEmailDay: existing?.requestEmailDay ?? null,
     requestEmailCount: existing?.requestEmailCount ?? 0,
   };
-  const restoreCounters = async (err: unknown) => {
+  const failed = (kind: string, ref: unknown) => async (err: unknown) => {
+    await recordMailFailure(kind, ref ? String(ref) : null, err);
     await SubscriberModel.updateOne({ email }, { $set: previousCounters }).catch(() => {});
     throw err;
   };
@@ -230,7 +232,7 @@ async function handleSignup(email: string, source: string, origin: string): Prom
     const settings = await readSettings();
     await SubscriberModel.updateOne({ _id: existing._id }, { $set: counters });
     await sendListEmail(existing, (unsubscribeUrl) => guideAgainEmail(settings.guideUrl, { origin: originFor(existing), unsubscribeUrl }))
-      .catch(restoreCounters);
+      .catch(failed('newsletter-guide-again', existing._id));
     return;
   }
 
@@ -249,7 +251,7 @@ async function handleSignup(email: string, source: string, origin: string): Prom
     },
     { upsert: true, new: true },
   ).lean();
-  await sendConfirmation(subscriber, token).catch(restoreCounters);
+  await sendConfirmation(subscriber, token).catch(failed('newsletter-confirmation', subscriber?._id));
 }
 
 // --- Confirm ---------------------------------------------------------------------------------------
@@ -334,9 +336,10 @@ newsletter.post('/api/newsletter/unsubscribe', express.urlencoded({ extended: fa
 
 async function adminView() {
   const settings = await readSettings(true);
-  const [byStatus, bySource] = await Promise.all([
+  const [byStatus, bySource, recentFailures] = await Promise.all([
     SubscriberModel.aggregate([{ $group: { _id: '$status', n: { $sum: 1 } } }]),
     SubscriberModel.aggregate([{ $match: { status: 'active' } }, { $group: { _id: '$source', n: { $sum: 1 } } }, { $sort: { n: -1 } }]),
+    MailFailureModel.find({}, { _id: 0 }).sort({ at: -1 }).limit(20).lean(),
   ]);
   return {
     enabled: settings.enabled,
@@ -344,6 +347,7 @@ async function adminView() {
     blockers: launchBlockers(settings),
     counts: Object.fromEntries(byStatus.map((r: any) => [r._id, r.n])),
     activeBySource: bySource.map((r: any) => ({ source: r._id ?? 'unknown', count: r.n })),
+    recentFailures,
   };
 }
 
@@ -388,6 +392,7 @@ async function sendWelcome(subscriber: any): Promise<void> {
   try {
     await sendListEmail(current, (unsubscribeUrl) => welcomeEmail(step, welcomeContext(current, settings.guideUrl, unsubscribeUrl)));
   } catch (err) {
+    await recordMailFailure(`newsletter-welcome-${step}`, String(current._id), err);
     if (isPermanentMailError(err)) {
       await SubscriberModel.updateOne({ _id: current._id }, { $set: { status: 'bounced', bouncedAt: new Date(), nextEmailAt: null, welcomeClaimedUntil: null } });
     } else {

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnInit, inject } from '@angular/core';
+import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { NewsletterAdminView, NewsletterService } from '@shared/services/newsletter.service';
@@ -8,7 +9,7 @@ import { ToastService } from '@shared/services/toast.service';
 @Component({
   selector: 'app-newsletter-settings',
   standalone: true,
-  imports: [FormsModule, RouterLink],
+  imports: [FormsModule, RouterLink, DatePipe],
   templateUrl: './newsletter-settings.component.html',
   styleUrl: './newsletter-settings.component.css',
   changeDetection: ChangeDetectionStrategy.OnPush,

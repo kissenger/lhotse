@@ -14,6 +14,8 @@ export interface NewsletterAdminView {
   blockers: string[];
   counts: Record<string, number>;
   activeBySource: { source: string; count: number }[];
+  /** The latest failed sends of any site email (orders too), newest first. */
+  recentFailures: { at: string; kind: string; ref: string | null; permanent: boolean; code: string | null; message: string }[];
 }
 
 /** What went wrong, as the sign-up form words it. */

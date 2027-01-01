@@ -99,6 +99,7 @@ run_check "run-paypal-test.sh"         || HAS_FAILURE=1
 run_check "run-url-check.sh"           || HAS_FAILURE=1
 run_check "run-seo-check.sh"           || HAS_FAILURE=1
 run_check "run-og-checker.sh"          || HAS_FAILURE=1
+run_check "run-mail-check.sh"          || HAS_FAILURE=1
 # run_check "run-performance.sh"         || HAS_FAILURE=1
 run_check "run-generate-sitemap.sh"    || HAS_FAILURE=1
 run_check "run-copernicus.sh"         || HAS_FAILURE=1

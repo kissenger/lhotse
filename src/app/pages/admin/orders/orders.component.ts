@@ -174,11 +174,11 @@ export class OrdersComponent {
     }
     try {
       await this._http.sendPostedEmail(orderNumber);
-    } catch (error) {
+    } catch (error: any) {
       if (order && originalTimestamps !== undefined) {
         order.timeStamps = originalTimestamps;
       }
-      this._toaster.show('Failed to send posted email', 'error');
+      this._toaster.show(error?.error?.message || 'Failed to send posted email', 'error');
     }
   }
 }

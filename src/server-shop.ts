@@ -2,7 +2,7 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import ShopModel from '@schema/shop';
 import ShopSettingsModel from '@schema/shop-settings';
-import { sendMail } from './server-mail';
+import { mailErrorText, recordMailFailure, sendAlert, sendMailWithRetries } from './server-mail';
 import { ShopError } from './server';
 import { getConfirmationEmailBody } from './server-shop-conf-email';
 import { getPostedEmailBody } from './server-shop-posted-email';
@@ -143,7 +143,10 @@ function notifyPayPalApiError(context: {
     <pre>${truncateText(toErrorText(context.error), 12000)}</pre>
   `;
 
-  sendEmail(PAYPAL_ALERT_RECIPIENT, html, subject);
+  void sendOrderEmail(PAYPAL_ALERT_RECIPIENT, html, subject, 'paypal-alert', context.orderNumber ?? null, {
+    // If the alert itself can't be sent, the fallback alert carries its content.
+    alertBody: `${subject}\n\nRoute: ${context.route}\nOrder: ${context.orderNumber ?? 'n/a'}\nStatus: ${context.status ?? 'n/a'}\n\n${truncateText(toErrorText(context.error), 4000)}`,
+  });
 }
 
 function roundToCurrency(value: number): number {
@@ -574,7 +577,7 @@ shop.post('/api/shop/capture-paypal-payment', checkoutRateLimit, async (req, res
       let emailBody = getConfirmationEmailBody(orderSummary);
       const payerEmail = json.payer?.email_address;
       if (payerEmail) {
-        await sendEmail(payerEmail, emailBody, 'Thank you for ordering from Snorkelology');
+        await sendOrderEmail(payerEmail, emailBody, 'Thank you for ordering from Snorkelology', 'order-confirmation', req.body.orderNumber ?? null);
       }
     } catch (emailErr) {
     }
@@ -718,7 +721,13 @@ async function addNote(orderNumber: string, newNote: string) {
 shop.post('/api/shop/send-posted-email', verifyToken, requireAdmin, async (req, res) => {
   let orderSummary = await getOrderSummary(req.body.orderNumber);
   let emailBody = getPostedEmailBody(orderSummary);
-  sendEmail(orderSummary.user.email_address, emailBody, 'Your snorkelology order is on its way...');
+  // An admin is waiting, so retry briefly and report a failure to them rather than alerting.
+  const result = await sendOrderEmail(orderSummary.user.email_address, emailBody, 'Your snorkelology order is on its way...',
+    'order-dispatched', req.body.orderNumber ?? null, { attempts: 2, delayMs: 5000, alert: false });
+  if (!result.sent) {
+    res.status(502).json({ error: 'EmailError', message: `The dispatch email could not be sent (${result.reason}). The order has not been marked as emailed.` });
+    return;
+  }
   await logShopEvent(req.body.orderNumber, { '$set': { 'orderSummary.timeStamps.postedEmailSent': Date.now() } });
   res.status(201).json({respose: 'success'});
 
@@ -946,10 +955,40 @@ async function getAccessToken() {
 /*****************************************************************
  * FUNCTION: Send email
  ****************************************************************/
-function sendEmail(to: string, html: string, subject: string) {
-  // Order emails: copied to orders@, and a failure must never affect the order itself.
-  sendMail({ from: 'noreply@snorkelology.co.uk', bcc: 'orders@snorkelology.co.uk', to, subject, html })
-    .catch(() => {});
+const ORDER_EMAIL_LABELS: Record<string, string> = {
+  'order-confirmation': 'Order confirmation email',
+  'order-dispatched': 'Dispatch email',
+  'paypal-alert': 'PayPal error alert',
+};
+
+/**
+ * Sends an order email (copied to orders@), retrying temporary failures. A failure that remains is
+ * never dropped silently: it is recorded in mail_failures, noted on the order, and (unless an admin is
+ * waiting for the answer) alerted straight away through the Pi's separate mail account. Never throws.
+ */
+async function sendOrderEmail(
+  to: string, html: string, subject: string, kind: string, orderNumber: string | null,
+  options: { attempts?: number; delayMs?: number; alert?: boolean; alertBody?: string } = {},
+): Promise<{ sent: true } | { sent: false; reason: string }> {
+  try {
+    await sendMailWithRetries({ from: 'noreply@snorkelology.co.uk', bcc: 'orders@snorkelology.co.uk', to, subject, html },
+      options.attempts ?? 3, options.delayMs ?? 60 * 1000);
+    return { sent: true };
+  } catch (err) {
+    const reason = mailErrorText(err);
+    const label = ORDER_EMAIL_LABELS[kind] ?? kind;
+    await recordMailFailure(kind, orderNumber, err);
+    if (orderNumber) {
+      await addNote(orderNumber, `${label} failed to send: ${reason}`).catch(() => {});
+    }
+    if (options.alert !== false) {
+      await sendAlert(`${label} failed${orderNumber ? ` for order ${orderNumber}` : ''}`,
+        `${label} could not be sent${orderNumber ? ` for order ${orderNumber}` : ''}.\n\nReason: ${reason}\n\n`
+        + (options.alertBody ? `${options.alertBody}\n\n` : '')
+        + 'Check the order in the admin area and contact the customer if needed. Recent failures are listed on the admin Newsletter page.');
+    }
+    return { sent: false, reason };
+  }
 }
 
 export {shop};

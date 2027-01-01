@@ -71,5 +71,33 @@
         }
       }
     </section>
+
+    <section class="settings-card">
+      <h2>Recent email failures</h2>
+      <p class="settings-help">
+        Every site email that couldn't be sent, including order emails, from the last 90 days (latest 20).
+        Order email failures are also emailed to you straight away and noted on the order, and the nightly
+        maintenance run reports the last day's failures.
+      </p>
+      @if (view?.recentFailures?.length) {
+        <table class="counts-table failures-table">
+          <thead>
+            <tr><th scope="col">When</th><th scope="col">Email</th><th scope="col">Order / subscriber</th><th scope="col">Reason</th></tr>
+          </thead>
+          <tbody>
+            @for (failure of view?.recentFailures; track $index) {
+              <tr>
+                <td>{{ failure.at | date:'d MMM y, HH:mm' }}</td>
+                <td>{{ failure.kind }}{{ failure.permanent ? ' (permanent)' : '' }}</td>
+                <td>{{ failure.ref ?? '' }}</td>
+                <td>{{ failure.message }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      } @else if (view) {
+        <p>None.</p>
+      }
+    </section>
   </div>
 </main>

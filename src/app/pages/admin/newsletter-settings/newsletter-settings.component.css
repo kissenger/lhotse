@@ -103,3 +103,12 @@
   text-align: left;
   padding: 0.3rem 1.25rem 0.3rem 0;
 }
+
+.failures-table td {
+  vertical-align: top;
+  font-size: 0.9rem;
+}
+
+.failures-table td:last-child {
+  word-break: break-word;
+}
