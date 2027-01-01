@@ -2,7 +2,7 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import ShopModel from '@schema/shop';
 import ShopSettingsModel from '@schema/shop-settings';
-import nodemailer from 'nodemailer';
+import { sendMail } from './server-mail';
 import { ShopError } from './server';
 import { getConfirmationEmailBody } from './server-shop-conf-email';
 import { getPostedEmailBody } from './server-shop-posted-email';
@@ -25,15 +25,6 @@ const ENVIRONMENT = environment.STAGE === 'prod' ? 'PRODUCTION' : 'DEVELOPMENT';
 const PAYPAL_ENDPOINT = ENVIRONMENT === 'PRODUCTION' ? 'https://api-m.paypal.com': 'https://api.sandbox.paypal.com'
 const STOCK_ITEMS = shopItemsConfig.SHOP_ITEMS;
 const SHIPPING_OPTIONS = shippingOptionsConfig.SHIPPING_OPTIONS;
-const EMAIL_CONFIG = {
-  service: 'gmail', 
-  auth: {
-    user: 'hello@snorkelology.co.uk',
-    pass: process.env['GMAIL_APP_PASSWD'] // app password for gordon@snorkelology.co.uk account through google workspace
-  },
-
-  
-}
 const PAYPAL_ALERT_RECIPIENT = process.env['PAYPAL_ALERT_EMAIL_TO'] || 'orders@snorkelology.co.uk';
 const SHOP_SETTINGS_FILTER = { __type: 'shop-settings' };
 
@@ -956,19 +947,9 @@ async function getAccessToken() {
  * FUNCTION: Send email
  ****************************************************************/
 function sendEmail(to: string, html: string, subject: string) {
-
-  let transporter = nodemailer.createTransport(EMAIL_CONFIG);
-  let message = {
-      from: 'noreply@snorkelology.co.uk', 
-      bcc: 'orders@snorkelology.co.uk',
-      to, subject, html
-  };
-  
-  transporter.sendMail(message)
-    .then((_info) => {
-    }).catch((_err) => {
-    }
-  );
+  // Order emails: copied to orders@, and a failure must never affect the order itself.
+  sendMail({ from: 'noreply@snorkelology.co.uk', bcc: 'orders@snorkelology.co.uk', to, subject, html })
+    .catch(() => {});
 }
 
 export {shop};

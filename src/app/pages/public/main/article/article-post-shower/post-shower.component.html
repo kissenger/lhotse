@@ -277,6 +277,10 @@
         <h2>Conclusion</h2>
         <div [innerHTML]="post.conclusion | sanitizer"></div>
 
+        @if (!isPreview) {
+          <app-newsletter-signup source="article" [compact]="true" />
+        }
+
         <div class="like-section">
           <button class="like-button" [class.liked]="hasLiked" [disabled]="hasLiked" (click)="onLike()">
             <svg width="20" height="20" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">

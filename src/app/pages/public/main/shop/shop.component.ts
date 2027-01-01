@@ -1,3 +1,4 @@
+import { NewsletterSignupComponent } from '@shared/components/newsletter-signup/newsletter-signup.component';
 import { Component, AfterViewInit, OnDestroy, ChangeDetectorRef, OnInit, Inject, CSP_NONCE, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule, CurrencyPipe} from '@angular/common';
 import { ShopService } from '@shared/services/shop.service'
@@ -16,7 +17,7 @@ import { ShopOutOfOfficePublicSettings } from '@shared/types';
 
 @Component({
   standalone: true,
-  imports: [FormsModule, CurrencyPipe, CommonModule, OrderOutcomeComponent, CarouselComponent],
+  imports: [FormsModule, CurrencyPipe, CommonModule, OrderOutcomeComponent, CarouselComponent, NewsletterSignupComponent],
   selector: 'app-shop',
   templateUrl: './shop.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,

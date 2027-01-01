@@ -4,7 +4,7 @@
 // Admin and login pages are never recorded (the browser skips them too).
 export const PRIVATE_PATH_PREFIXES = [
   '/admin', '/dashboard', '/login', '/orders', '/shop-settings', '/articleeditor', '/siteseditor',
-  '/adminmap', '/organisations', '/county-descriptions',
+  '/adminmap', '/organisations', '/county-descriptions', '/newsletter-settings',
 ];
 
 const BOT_USER_AGENT = /bot|crawl|spider|slurp|headless|lighthouse|pagespeed|preview|monitor|python|curl|wget|axios|node-fetch|playwright|puppeteer|selenium/i;

@@ -1,3 +1,4 @@
+import { NewsletterSignupComponent } from '@shared/components/newsletter-signup/newsletter-signup.component';
 import { ChangeDetectorRef, Component, Inject, OnDestroy, OnInit, PLATFORM_ID, ChangeDetectionStrategy, REQUEST, REQUEST_CONTEXT, TransferState, inject, makeStateKey } from '@angular/core';
 import { HttpService } from '@shared/services/http.service';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -38,7 +39,7 @@ const ARTICLE_PAGE_STATE = makeStateKey<ArticlePageData>('articlePage');
   templateUrl: './post-shower.component.html',
   styleUrl: './post-shower.component.css',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [KebaberPipe, SanitizerPipe, CommonModule, RouterLink, NgOptimizedImage, LoaderComponent, AffiliateBoxComponent, SstChartComponent]
+  imports: [KebaberPipe, SanitizerPipe, CommonModule, RouterLink, NgOptimizedImage, LoaderComponent, AffiliateBoxComponent, SstChartComponent, NewsletterSignupComponent]
 })
 
 export class PostShowerComponent implements OnDestroy, OnInit {

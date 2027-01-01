@@ -14,6 +14,23 @@ export const serverRoutes: ServerRoute[] = [
     renderMode: RenderMode.Server
   },
   {
+    path: 'newsletter',
+    renderMode: RenderMode.Server
+  },
+  {
+    path: 'newsletter/confirm',
+    renderMode: RenderMode.Server
+  },
+  {
+    path: 'newsletter/unsubscribe',
+    renderMode: RenderMode.Server
+  },
+  {
+    path: 'welcome',
+    renderMode: RenderMode.Server
+  },
+
+  {
     path: 'affiliate-disclosure',
     renderMode: RenderMode.Server
   },
@@ -67,6 +84,10 @@ export const serverRoutes: ServerRoute[] = [
   },
   {
     path: 'orders',
+    renderMode: RenderMode.Client
+  },
+  {
+    path: 'newsletter-settings',
     renderMode: RenderMode.Client
   },
   {

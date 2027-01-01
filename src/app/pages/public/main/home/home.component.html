@@ -186,6 +186,11 @@
             <div class="teaser-actions">
               <a routerLink="/map" class="teaser-link anchor-pill cta-link-btn">View the Snorkelling Map of Britain</a>
             </div>
+            @defer (on viewport) {
+              <app-newsletter-signup source="home" [compact]="true" />
+            } @placeholder {
+              <div></div>
+            }
           </div>
         </div>
       </section>

@@ -1,0 +1,75 @@
+<main class="newsletter-settings-page">
+  <div class="static-div">
+    <div class="toolbar-row">
+      <a routerLink="/dashboard" class="toolbar-link">← Dashboard</a>
+      <h1>Newsletter</h1>
+    </div>
+    <div class="toolbar-row toolbar-actions">
+      <button type="button" class="formButton" (click)="load()" [disabled]="loading || saving">Refresh</button>
+      <button type="button" class="formButton btn-save" (click)="save()" [disabled]="saving || loading">Save</button>
+    </div>
+  </div>
+
+  <div class="scrolling-div newsletter-settings-content">
+    <section class="settings-card">
+      <h2>Switch</h2>
+      <p class="settings-help">
+        While this is off, the sign-up form and the footer link are hidden, and new sign-ups are refused.
+        Confirm and unsubscribe links in emails already sent keep working either way.
+        Beta and the live site share this setting.
+      </p>
+
+      <p class="newsletter-status">
+        @if (loading && !view) {
+          Loading…
+        } @else if (view?.enabled) {
+          On: the form is showing on the site
+        } @else {
+          Off
+        }
+      </p>
+
+      <label class="switch-row">
+        <input type="checkbox" name="enabled" [(ngModel)]="enabled" [disabled]="saving">
+        Newsletter switched on
+      </label>
+
+      <div class="field-group">
+        <label for="guideUrl">Guide PDF link</label>
+        <input id="guideUrl" name="guideUrl" type="text" [(ngModel)]="guideUrl" placeholder="/assets/guides/10-easy-first-snorkels.pdf or https://…">
+      </div>
+
+      @if (view?.blockers?.length) {
+        <h3>Before it can be switched on</h3>
+        <ul class="blockers">
+          @for (blocker of view?.blockers; track blocker) {
+            <li>{{ blocker }}</li>
+          }
+        </ul>
+      }
+    </section>
+
+    <section class="settings-card">
+      <h2>Subscribers</h2>
+      @if (view) {
+        <table class="counts-table">
+          <tbody>
+            @for (status of statuses; track status) {
+              <tr><th scope="row">{{ status }}</th><td>{{ view.counts[status] ?? 0 }}</td></tr>
+            }
+          </tbody>
+        </table>
+        @if (view.activeBySource.length) {
+          <h3>Active subscribers by placement</h3>
+          <table class="counts-table">
+            <tbody>
+              @for (row of view.activeBySource; track row.source) {
+                <tr><th scope="row">{{ row.source }}</th><td>{{ row.count }}</td></tr>
+              }
+            </tbody>
+          </table>
+        }
+      }
+    </section>
+  </div>
+</main>

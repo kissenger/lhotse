@@ -1,0 +1,117 @@
+.newsletter-signup {
+  margin: 2.5rem 0;
+  padding: 1.5rem;
+  border-radius: 10px;
+  background: #eef5fb;
+  color: #1a1a1a;
+  max-width: 44rem;
+}
+
+.newsletter-signup.compact {
+  margin: 2rem 0;
+  padding: 1.1rem 1.25rem;
+}
+
+.newsletter-heading {
+  margin: 0 0 0.4rem;
+  color: #1d3d59;
+}
+
+.compact .newsletter-heading {
+  font-size: 1.25rem;
+}
+
+.newsletter-intro {
+  margin: 0 0 1rem;
+  line-height: 1.5;
+}
+
+.newsletter-label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-weight: 600;
+}
+
+.newsletter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.newsletter-input {
+  flex: 1 1 14rem;
+  min-width: 0;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid #8a9aa8;
+  border-radius: 6px;
+  font: inherit;
+  background: #fff;
+}
+
+.newsletter-input[aria-invalid='true'] {
+  border-color: #b3261e;
+}
+
+.newsletter-input:focus-visible,
+.newsletter-button:focus-visible {
+  outline: 3px solid #4a90c8;
+  outline-offset: 2px;
+}
+
+.newsletter-button {
+  flex: 0 0 auto;
+  padding: 0.65rem 1.1rem;
+  border: 0;
+  border-radius: 6px;
+  background: #1d3d59;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.newsletter-button:disabled {
+  opacity: 0.7;
+  cursor: progress;
+}
+
+.newsletter-small-print {
+  margin: 0.75rem 0 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: #4a5a68;
+}
+
+/* Space for the result, so the page doesn't jump when it appears. */
+.newsletter-message {
+  min-height: 1.5em;
+  margin: 0.75rem 0 0;
+  line-height: 1.5;
+}
+
+.newsletter-message:empty {
+  margin-top: 0.25rem;
+}
+
+.newsletter-message-error {
+  color: #b3261e;
+  font-weight: 600;
+}
+
+.newsletter-trap {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+@media (max-width: 480px) {
+  .newsletter-signup {
+    padding: 1rem;
+  }
+
+  .newsletter-button {
+    flex: 1 1 100%;
+  }
+}

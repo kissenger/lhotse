@@ -15,6 +15,7 @@ import { getPlacesForSeo, getPlacesForSeoWithRouteMeta, map } from './server-map
 import { contentStore, startContentStore } from './server-content-store';
 import { organisations } from './server-organisations';
 import { stats } from './server-stats';
+import { isNewsletterEnabled, newsletter, startNewsletterJobs } from './server-newsletter';
 import { injectSeoPayloadIntoHtml, upsertMetaTag, type SeoMetaTag, type SeoPayload } from './server-seo-injection';
 import { environment } from './environments/environment';
 import { shopItems } from './environments/environment._shopItems';
@@ -474,6 +475,7 @@ app.use(article);
 app.use(map);
 app.use(organisations);
 app.use(stats);
+app.use(newsletter);
 
 app.use(express.static(browserDistFolder, {maxAge: '1y',index: false,redirect: false,}),);
 
@@ -790,6 +792,7 @@ async function startServer(): Promise<void> {
       .catch(() => {});
     // Keep articles and map data in memory; any change to them also refreshes the SEO/route cache.
     startContentStore(() => scheduleSeoCacheRefresh());
+    startNewsletterJobs();
   });
 }
 
@@ -1152,10 +1155,29 @@ async function getSeoPayload(pathname: string, _query: Record<string, string> = 
     return getArticleSeoPayload(slug);
   }
 
+  if (normalizedPath === '/newsletter') {
+    // Indexed only while the newsletter is switched on.
+    return getSimplePageSeoPayload(
+      'Free guide: 10 easy first snorkels in Britain | Snorkelology',
+      'Get our free guide to 10 easy first snorkels in Britain, plus one email a month with sea conditions, a site to try and something to spot.',
+      '/newsletter',
+      (await isNewsletterEnabled()) ? 'index,follow' : 'noindex,follow'
+    );
+  }
+
+  if (normalizedPath === '/welcome' || normalizedPath === '/newsletter/confirm' || normalizedPath === '/newsletter/unsubscribe') {
+    const titles: Record<string, string> = {
+      '/welcome': 'You\'re in | Snorkelology',
+      '/newsletter/confirm': 'Confirm your email | Snorkelology',
+      '/newsletter/unsubscribe': 'Unsubscribe | Snorkelology',
+    };
+    return getSimplePageSeoPayload(titles[normalizedPath], '', normalizedPath);
+  }
+
   if (normalizedPath === '/privacy-policy') {
     return getSimplePageSeoPayload(
       'Privacy Policy | Snorkelology',
-      'What Snorkelology records when you visit or buy from us: cookie-free visit statistics, shop orders, and the services we use.',
+      'What Snorkelology records when you visit, buy from us or join our monthly email: cookie-free visit statistics, shop orders, subscribers, and the services we use.',
       '/privacy-policy'
     );
   }

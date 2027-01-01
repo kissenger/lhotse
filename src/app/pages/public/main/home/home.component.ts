@@ -1,3 +1,4 @@
+import { NewsletterSignupComponent } from '@shared/components/newsletter-signup/newsletter-signup.component';
 import { RouterLink } from '@angular/router';
 import { isPlatformBrowser, NgOptimizedImage } from '@angular/common';
 import { AfterViewInit, Component, ElementRef, Inject, OnDestroy, PLATFORM_ID, QueryList, ViewChildren, ChangeDetectionStrategy } from '@angular/core';
@@ -18,7 +19,7 @@ import { appImageUrl } from          '@shared/utils/image-url';
   standalone: true,
   imports: [
     SlideshowComponent, PartnersComponent, ArticleCardComponent,
-    RouterLink, NgOptimizedImage
+    RouterLink, NgOptimizedImage, NewsletterSignupComponent
 ],
   selector: 'app-home',
   templateUrl: './home.component.html',

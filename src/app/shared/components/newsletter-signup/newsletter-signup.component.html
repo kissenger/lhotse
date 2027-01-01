@@ -1,0 +1,42 @@
+@if (enabled()) {
+  <section class="newsletter-signup" [class.compact]="compact" [attr.aria-labelledby]="showHeading ? id + '-heading' : null" [attr.aria-label]="showHeading ? null : 'Newsletter sign-up'">
+    @if (showHeading) {
+      <h2 class="newsletter-heading" [id]="id + '-heading'">10 easy first snorkels in Britain</h2>
+      <p class="newsletter-intro">Get our free guide, plus one email a month with sea conditions, a site to try and something to spot.</p>
+    }
+
+    @if (state() !== 'accepted') {
+      <form class="newsletter-form" (submit)="submit($event)" novalidate>
+        <label class="newsletter-label" [for]="id + '-email'">Email address</label>
+        <div class="newsletter-row">
+          <input
+            class="newsletter-input"
+            [id]="id + '-email'"
+            name="email"
+            type="email"
+            autocomplete="email"
+            inputmode="email"
+            required
+            maxlength="254"
+            [value]="email"
+            (input)="onInput('email', $event)"
+            [attr.aria-invalid]="invalid() ? 'true' : null"
+            [attr.aria-describedby]="id + '-message'">
+          <button class="newsletter-button" type="submit" [disabled]="state() === 'sending'">
+            {{ state() === 'sending' ? 'Sending…' : 'Send me the guide' }}
+          </button>
+        </div>
+        <!-- A trap for form-filling bots: hidden from people and screen readers. -->
+        <div class="newsletter-trap" aria-hidden="true">
+          <label [for]="id + '-website'">Website</label>
+          <input [id]="id + '-website'" name="website" type="text" tabindex="-1" autocomplete="off" [value]="website" (input)="onInput('website', $event)">
+        </div>
+        <p class="newsletter-small-print">
+          {{ smallPrint }} See our <a routerLink="/privacy-policy">privacy policy</a>.
+        </p>
+      </form>
+    }
+
+    <p class="newsletter-message" [class.newsletter-message-error]="state() === 'error'" [id]="id + '-message'" role="status" aria-live="polite">{{ message() }}</p>
+  </section>
+}

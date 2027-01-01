@@ -1,3 +1,4 @@
+import { NewsletterSignupComponent } from '@shared/components/newsletter-signup/newsletter-signup.component';
 import { Component, OnInit, AfterViewInit, ChangeDetectorRef, OnDestroy, Inject, PLATFORM_ID, ChangeDetectionStrategy, REQUEST_CONTEXT, TransferState, inject, makeStateKey } from '@angular/core';
 import { NgClass, DOCUMENT, Location, isPlatformBrowser } from '@angular/common';
 import { RouterLink, ActivatedRoute } from '@angular/router';
@@ -55,7 +56,7 @@ const MAP_ROUTE_LINKS_STATE = makeStateKey<MapRouteLinks>('mapRouteLinks');
   providers: [HtmlerPipe],
   imports: [YoutubeSvgComponent, InstagramSvgComponent, EmailSvgComponent, WebsiteSvgComponent, 
     FacebookSvgComponent, PhoneSvgComponent, CloseIconSvgComponent, LoaderComponent, NgClass, RouterLink,
-    SanitizerPipe ],
+    SanitizerPipe, NewsletterSignupComponent ],
   selector: 'app-map',
   templateUrl: './map.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
