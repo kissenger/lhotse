@@ -14,6 +14,7 @@ import { article, getArticlePageData, getPublishedPostBySlugForSeo, getPublished
 import { getPlacesForSeo, getPlacesForSeoWithRouteMeta, map } from './server-map';
 import { contentStore, startContentStore } from './server-content-store';
 import { organisations } from './server-organisations';
+import { stats } from './server-stats';
 import { injectSeoPayloadIntoHtml, upsertMetaTag, type SeoMetaTag, type SeoPayload } from './server-seo-injection';
 import { environment } from './environments/environment';
 import { shopItems } from './environments/environment._shopItems';
@@ -472,6 +473,7 @@ app.use(auth);
 app.use(article);
 app.use(map);
 app.use(organisations);
+app.use(stats);
 
 app.use(express.static(browserDistFolder, {maxAge: '1y',index: false,redirect: false,}),);
 

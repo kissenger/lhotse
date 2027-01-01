@@ -1,8 +1,8 @@
 """Instagram "year in review" slides and animations from the daily coastal series.
 
 Renders 1080x1350 (4:5) slides for a carousel post:
-  01-cover, 02-seasonal, 03-daily-departure, 04-stripes, 05-heatmap, 06-today
-and, with --frames, PNG frame sequences that animate slides 02-05 (see
+  01-cover, 02-seasonal, 03-daily-departure, 04-stripes, 05-heatmap
+and, with --frames, PNG frame sequences that animate every slide (see
 year_review_animations.py; encode them with the ffmpeg command printed at the end).
 
     python tools/python/copernicus/year_review.py --year 2026 --out /tmp/review [--frames]
@@ -21,9 +21,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from matplotlib import pyplot as plt
-from matplotlib.colors import ListedColormap
-from matplotlib.patches import FancyBboxPatch, Rectangle
-from scipy.ndimage import binary_dilation
+from matplotlib.patches import FancyBboxPatch, Polygon, Rectangle
+from scipy.ndimage import gaussian_filter, zoom
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -42,6 +41,10 @@ WARM = ["#f9c9bf", "#f08a78", "#d6403a", "#9e1f22"]
 MONTHS = plot.MONTHS
 MONTH_STARTS = plot.MONTH_STARTS
 LOGO = plt.imread(str(plot.LOGO_PATH)) if plot.LOGO_PATH.exists() else None
+
+
+def ordinal_suffix(n: int) -> str:
+    return "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
 
 
 def anomaly_colour(value: float | None, edges: tuple[float, float, float, float]) -> str:
@@ -86,7 +89,8 @@ class Review:
         history = [y for y in by_year.columns if y != year]
         self.by_year = by_year
         self.history = history
-        self.record = self.current > by_year[history].max(axis=1).to_numpy()
+        # Unrounded on both sides, as build_chart_data counts them (self.current is rounded to 0.01).
+        self.record = by_year[year].to_numpy() > by_year[history].max(axis=1).to_numpy()
         self.years = list(range(int(frame.index.year.min()), year + 1))
         self.annual = frame.groupby(frame.index.year)["a"].mean().reindex(self.years)
         self.monthly = frame.groupby([frame.index.year, frame.index.month])["a"].mean().unstack().reindex(self.years)
@@ -160,16 +164,19 @@ def save(fig: plt.Figure, path: Path) -> None:
 
 # --- Slides -------------------------------------------------------------------------
 
-PAGES = 6
+PAGES = 5
 
 
 # The analysis's own coastal mask: the 0.05 degree cells (48.025-61.975N, 11.975W-3.975E) whose average
 # the slides report, so the outline on the cover is exactly the water being measured.
 COASTAL_MASK_KEY = "mask_90acfb5a108e5f6d"
 MAX_COASTAL_LONGITUDE = 2.5
+# A degree of longitude is cos(latitude) as long as a degree of latitude; 55N is mid-way up the map.
+MAP_ASPECT = 1 / np.cos(np.deg2rad(55))
 
 
-def coastal_outline() -> np.ndarray | None:
+def coastal_band() -> np.ndarray | None:
+    """The coastal cells, south to north, with the longitude cut the analysis applies."""
     path = plot.ASSETS_DIR / "coastal_masks.npz"
     if not path.exists():
         return None
@@ -177,65 +184,108 @@ def coastal_outline() -> np.ndarray | None:
         if COASTAL_MASK_KEY not in masks:
             return None
         mask = masks[COASTAL_MASK_KEY].astype(bool)
-    # The same longitude cut the analysis applies (01_update_processed.MAX_COASTAL_LONGITUDE).
     lons = -11.975 + 0.05 * np.arange(mask.shape[1])
-    mask &= (lons <= MAX_COASTAL_LONGITUDE)[None, :]
-    # One cell is under a pixel at this size; thicken the band so the coastline reads clearly.
-    return binary_dilation(mask, iterations=2)
+    return mask & (lons <= MAX_COASTAL_LONGITUDE)[None, :]
 
 
-def draw_coastal_outline(fig: plt.Figure, left: float, top: float, width: float, height: float, colour: str) -> bool:
-    mask = coastal_outline()
-    if mask is None:
-        return False
+def smooth_coastline(fig: plt.Figure, left: float, top: float, width: float, height: float, colour: str):
+    """The coastal band as a smooth filled outline (upsampled and blurred, not 0.05 degree blocks)."""
+    band = coastal_band()
+    if band is None:
+        return None
+    rows, cols = np.where(band)
+    sub = band[max(rows.min() - 3, 0):rows.max() + 4, max(cols.min() - 3, 0):cols.max() + 4].astype(float)
+    fine = gaussian_filter(zoom(sub, 4, order=1), 1.6)
     ax = axes(fig, left, top, width, height)
     ax.patch.set_alpha(0)
-    # Rows run south to north; a degree of longitude is cos(latitude) as long as a degree of latitude.
-    ax.imshow(np.ma.masked_where(~mask, mask), origin="lower", cmap=ListedColormap([colour]),
-              interpolation="antialiased", aspect=1 / np.cos(np.deg2rad(55)))
+    outline = ax.contourf(fine, levels=[0.32, 10], colors=[colour])
+    ax.set_aspect(MAP_ASPECT)
     ax.set_xticks([])
     ax.set_yticks([])
-    return True
+    return outline
+
+
+class Cover:
+    """Slide 1: a question, the headline number, and the warming stripes with the coastline over them.
+
+    Built once and shared by the static slide and its animation (year_review_animations.CoverStripes),
+    so the animation ends exactly on the PNG.
+    """
+    BAND_TOP, BAND_HEIGHT = 580, 380
+
+    def __init__(self, review: Review) -> None:
+        r = review
+        self.fig = new_figure(NAVY)
+        text(self.fig, 72, 64, f"BRITISH AND IRISH SEA TEMPERATURE TRENDS {r.year}", 22, "#c9d7e3", "bold")
+        text(self.fig, 72, 112, "How warm were our", 66, "white", "bold")
+        text(self.fig, 72, 190, f"seas in {r.year}?", 66, "white", "bold")
+        # The year's rank among the annual averages the stripes show, e.g. "2nd warmest year in 45 years".
+        rank = r.year_rank
+        warmer = [int(y) for y in r.annual.sort_values(ascending=False).index[:rank - 1]]
+        renderer = self.fig.canvas.get_renderer()
+        self.rank = rank
+        self.number = text(self.fig, 66, 300, str(rank), 250, WARM[1], "bold")
+        self.suffix = text(self.fig, self.suffix_x(), 330, ordinal_suffix(rank), 100, WARM[1], "bold")
+        words_x = self.suffix.get_window_extent(renderer).x1 + 48
+        self.stat_lines = [text(self.fig, words_x, 350, "warmest year", 40, "white", "bold"),
+                           text(self.fig, words_x, 402, f"in {len(r.years)} years of records", 40, "white")]
+        if not warmer:
+            note = "the warmest on record"
+        elif len(warmer) == 1:
+            note = f"only {warmer[0]} was warmer"
+        elif len(warmer) <= 3:
+            note = f"only {', '.join(map(str, warmer[:-1]))} and {warmer[-1]} were warmer"
+        else:
+            note = f"{len(warmer)} years were warmer"
+        self.stat_lines.append(text(self.fig, words_x, 466, note, 32, WARM[1]))
+        # The years marked under the stripes: this one and any warmer.
+        marked = set(warmer) | {r.year}
+
+        band = axes(self.fig, 0, self.BAND_TOP, W, self.BAND_HEIGHT)
+        band.set_facecolor(NAVY)  # while the cover animates, stripes appear straight onto the page
+        self.colours = [anomaly_colour(v, Stripes.EDGES) for v in r.annual.to_numpy()]
+        band.set_xlim(0, len(self.colours))
+        band.set_ylim(0, 1)
+        band.set_xticks([])
+        band.set_yticks([])
+        self.stripes = [band.add_patch(Rectangle((i, 0), 1.02, 1, facecolor=c, linewidth=0))
+                        for i, c in enumerate(self.colours)]
+        self.outline = smooth_coastline(self.fig, 780, self.BAND_TOP + 20, 260, self.BAND_HEIGHT - 40, "white")
+        bottom = self.BAND_TOP + self.BAND_HEIGHT
+        # The first year anchors the scale; the marked years (this one and any warmer) get a white marker
+        # under their stripes and one label, to the left of the markers.
+        stripe_w = W / len(self.colours)
+        self.first_label = text(self.fig, 72, bottom + 16, str(r.years[0]), 24, "#c9d7e3")
+        self.marked_indices = [r.years.index(y) for y in sorted(marked)]
+        centres = [(i + 0.5) * stripe_w for i in self.marked_indices]
+        self.marker_tip = bottom + 10
+        self.markers = []
+        for cx in centres:
+            marker = Polygon(self.marker_points(cx, 1.0), closed=True, transform=self.fig.transFigure,
+                             facecolor="white", edgecolor="none")
+            self.fig.patches.append(marker)
+            self.markers.append((marker, cx))
+        years = [str(y) for y in sorted(marked)]
+        label = years[0] if len(years) == 1 else f"{', '.join(years[:-1])} and {years[-1]}"
+        self.marked_label = text(self.fig, min(centres) - 18, bottom + 17, label, 24, "white", "bold", ha="right", va="center")
+        text(self.fig, W - 72, 1094, f"Swipe for {PAGES - 1} charts →", 44, WARM[1], "bold", ha="right", va="center")
+        footer(self.fig, 1, PAGES, dark=True)
+
+    def suffix_x(self) -> float:
+        """Where the ordinal suffix starts: just right of the number as it currently reads."""
+        return self.number.get_window_extent(self.fig.canvas.get_renderer()).x1 + 4
+
+    def marker_points(self, cx: float, scale: float) -> list[tuple[float, float]]:
+        """A marker triangle under a stripe, pointing up at it, grown from its tip by scale."""
+        half, height = 8 * scale, 14 * scale
+        tip = self.marker_tip
+        return [((cx - half) / W, 1 - (tip + height) / H), ((cx + half) / W, 1 - (tip + height) / H), (cx / W, 1 - tip / H)]
 
 
 def slide_cover(review: Review, out: Path) -> None:
-    fig = new_figure(NAVY)
-    header(fig, review, f"{review.year}: a year in\ncoastal sea temperature", "", dark=True)
-    if draw_coastal_outline(fig, 801, 30, 207, 286, WARM[1]):
-        text(fig, 904, 322, "The coastal waters measured", 16, "#c9d7e3", ha="center")
-    year_anomaly = float(review.annual[review.year])
-    baseline = f"{review.chart['baselineStartYear']}–{review.chart['baselineEndYear']}"
-    # Reads "2nd warmest year in 45 years of records (1982-2026)": a rank within the record, so it cannot
-    # be taken to mean the first year of the record was warmer.
-    facts = [
-        ("Record" if review.year_rank == 1 else plot.ordinal(review.year_rank),
-         f"warmest year in {len(review.years)} years\nof records ({review.years[0]}–{review.year})\n"
-         f"{year_anomaly:+.2f}°C above the {baseline}\naverage ({review.to_date})"),
-        (f"{review.chart['daysAboveNormal']}", f"of {review.chart['daysWithData']} days were warmer than\nthe 1982–2011 average"),
-        (f"{int(review.record.sum())}", "days were the warmest\non record for their date"),
-    ]
-    y, box_height = 360, 210
-    for big, label in facts:
-        fig.patches.append(FancyBboxPatch((72 / W, 1 - (y + box_height) / H), (W - 144) / W, box_height / H,
-                                          boxstyle="round,pad=0,rounding_size=0.02", transform=fig.transFigure,
-                                          facecolor="#284d6e", edgecolor="none"))
-        # As large as fits the 290 px left of the label (bold Liberation Sans is about 0.6 em per character).
-        size = min(140, 290 / (0.6 * len(big)))
-        text(fig, 112, y + box_height / 2, big, size, "white", "bold", va="center")
-        text(fig, 420, y + box_height / 2, label, 30, "#e6eef5", va="center", linespacing=1.3)
-        y += box_height + 20
-    strip = axes(fig, 72, 1052, W - 144, 90)
-    strip.set_xlim(0, len(review.years))
-    strip.set_ylim(0, 1)
-    strip.set_xticks([])
-    strip.set_yticks([])
-    for i, value in enumerate(review.annual.to_numpy()):
-        strip.add_patch(Rectangle((i, 0), 1.02, 1, facecolor=anomaly_colour(value, Stripes.EDGES), linewidth=0))
-    text(fig, 72, 1152, str(review.years[0]), 20, "#c9d7e3")
-    text(fig, W - 72, 1152, str(review.year), 20, "#c9d7e3", ha="right")
-    footer(fig, 1, PAGES, dark=True)
-    save(fig, out / "01-cover.png")
-    plt.close(fig)
+    cover = Cover(review)
+    save(cover.fig, out / "01-cover.png")
+    plt.close(cover.fig)
 
 
 class Seasonal:
@@ -433,37 +483,6 @@ class Heatmap:
         return len(self.review.years)
 
 
-def slide_today(review: Review, out: Path) -> None:
-    r = review
-    fig = new_figure("#eef5fb")
-    deviation = float(r.chart["deviationC"])
-    header(fig, r, f"Ending {r.year}\n{abs(deviation):.1f}°C {'above' if deviation > 0 else 'below'} normal",
-           f"The coastal sea on {r.last_day.day} {plot.MONTH_NAMES[r.last_day.month - 1]}, against the\nlast 60 days and the normal range")
-    fig.patches.append(FancyBboxPatch((72 / W, 1 - 1180 / H), 936 / W, 820 / H, boxstyle="round,pad=0,rounding_size=0.025",
-                                      transform=fig.transFigure, facecolor="white", edgecolor="none", zorder=-10))
-    text(fig, 120, 410, f"{float(r.chart['temperatureC']):.1f}°C", 120, INK, "bold")
-    text(fig, 120, 560, f"{deviation:+.1f}°C against the 1982–2011 average", 32, CURRENT if deviation > 0 else COOL[1], "bold")
-    rank = plot.rank_text(r.chart)
-    text(fig, 120, 608, f"{rank} of {r.chart['yearsOnRecord']} years on record for {r.last_day.day} "
-         f"{plot.MONTH_NAMES[r.last_day.month - 1]}", 28, INK2)
-    ax = axes(fig, 170, 700, 790, 400)
-    start = r.last_index - 59
-    x = np.arange(start, r.last_index + 1)
-    ax.fill_between(x, r.low[x], r.high[x], color=BAND, linewidth=0)
-    ax.plot(x, r.mean[x], color=NAVY, linewidth=2, linestyle=(0, (5, 4)))
-    ax.plot(x, r.current[x], color=CURRENT, linewidth=4)
-    ax.scatter([r.last_index], [r.current[r.last_index]], s=160, color=CURRENT, edgecolor="white", linewidth=3, zorder=5, clip_on=False)
-    ax.set_xlim(start, r.last_index + 1)
-    first = date(2001, 1, 1) + timedelta(days=int(start))
-    ax.set_xticks([start, r.last_index], [f"{first.day} {MONTHS[first.month - 1]}", f"{r.last_day.day} {MONTHS[r.last_day.month - 1]}"])
-    ax.grid(axis="y", color=GRID, linewidth=1)
-    ax.tick_params(labelsize=20 * 0.72)
-    ax.yaxis.set_major_formatter(lambda v, _: f"{v:g}°")
-    footer(fig, 6, PAGES)
-    save(fig, out / "06-today.png")
-    plt.close(fig)
-
-
 # --- Main -------------------------------------------------------------------------------
 
 def main() -> None:
@@ -484,7 +503,6 @@ def main() -> None:
         slide.draw(slide.frames() - 1)
         save(slide.fig, out / f"{name}.png")
         plt.close(slide.fig)
-    slide_today(review, out)
     print(f"Slides written to {out}")
 
     if args.frames:

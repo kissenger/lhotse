@@ -4,6 +4,7 @@ import { Router, NavigationEnd } from '@angular/router';
 import { filter } from 'rxjs/operators';
 import { PagesComponent } from './pages/pages.component';
 import { ScrollOffsetService } from '@shared/services/scroll-offset.service';
+import { PageviewService } from '@shared/services/pageview.service';
 
 @Component({
   standalone: true,
@@ -17,6 +18,7 @@ export class AppComponent implements OnInit {
   private _router = inject(Router);
   private _platformId = inject(PLATFORM_ID);
   private _scrollOffset = inject(ScrollOffsetService);
+  private _pageviews = inject(PageviewService);
 
   private _scrollToFragment(fragment: string, behavior: ScrollBehavior = 'smooth') {
     const el = document.getElementById(fragment);
@@ -30,6 +32,7 @@ export class AppComponent implements OnInit {
 
   ngOnInit() {
     if (!isPlatformBrowser(this._platformId)) return;
+    this._pageviews.start();
 
     this._router.events
       .pipe(filter(e => e instanceof NavigationEnd))

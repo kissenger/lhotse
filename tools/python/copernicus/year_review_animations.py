@@ -2,15 +2,18 @@
 
 Each animation tells its slide's story as a change of state rather than a
 plain left-to-right reveal:
+  01-cover            the year stripes flicker in at random, left to right, with the
+                      coastline; the marked years settle last, then the rank rolls in
   02-seasonal         every year since the record began sweeps in, coloured by
                       its warmth, then this year races through leaving sparks
                       on record-warm days
   03-daily-departure  the year as a calendar grid, whose days fly into place
                       as the departure bars
-  04-stripes          the yearly bars spring up, then stretch and fuse into
-                      the warming stripes
+  04-stripes          the year stripes flicker in at random, as on the cover, then
+                      shrink into the yearly bars and the trend line
   05-heatmap          the month grid fills in a diagonal wave, then every
-                      month sorts itself, coldest to warmest, into decades
+                      month sorts itself into decades, above or below a line
+                      for the 1982-2011 average
 
 Used by year_review.py --frames.
 """
@@ -25,6 +28,7 @@ import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap, to_rgb
 from matplotlib.patches import Rectangle
+from matplotlib.path import Path as MplPath
 
 if TYPE_CHECKING:
     from year_review import Review
@@ -36,7 +40,7 @@ FPS = 30
 HOLD = int(2.5 * FPS)
 # Each animation stops for this long after its first part, so viewers can take in what it shows
 # before it changes into the next view.
-PAUSE = 2 * FPS
+PAUSE = FPS
 
 
 # --- Motion helpers -----------------------------------------------------------------
@@ -100,6 +104,102 @@ class Animation:
 
     def draw(self, frame: int) -> None:
         raise NotImplementedError
+
+
+# --- 01 Cover: the stripes flicker in ------------------------------------------------------------------
+
+class CoverStripes(Animation):
+    """Opens on the question and the finished stripes, without the stat (Instagram's grid thumbnail, which
+    keeps the answer back); then the band clears. The stripes flicker in at random, drifting left to right, with the coastline
+    building up over them; the marked years (this one and any warmer) flicker longest and settle last,
+    each marker popping up as its stripe settles. Then the answer: the rank rolls down from the number of
+    years to its value as it rises into place, and its three lines slide in. About 3 s to the reveal."""
+    FLICKER = 20  # frames of colour flicker before an ordinary stripe settles (about 10 colour changes)
+    FLICKER_STEP = 2  # frames per flicker colour
+    INTRO = FPS // 2
+    # Frames after the intro: ordinary stripes start over SPREAD frames (plus up to JITTER) and so settle by
+    # about 62; the marked stripes settle at MARKED_SETTLE, then every MARKED_STEP frames.
+    SPREAD, JITTER = 30, 12
+    MARKED_SETTLE, MARKED_STEP = 70, 6
+    ROLL = 22  # frames for the rank to roll down and rise into place
+    LINE_STEP, LINE_SLIDE = 6, 12
+
+    def __init__(self, review: Review) -> None:
+        self.cover = c = yr.Cover(review)
+        self.fig = c.fig
+        n = len(c.stripes)
+        rng = np.random.default_rng(11)
+        self.starts = np.arange(n) / n * self.SPREAD + rng.uniform(0, self.JITTER, n)
+        self.settles = self.starts + self.FLICKER
+        for k, i in enumerate(c.marked_indices):
+            self.settles[i] = self.MARKED_SETTLE + k * self.MARKED_STEP
+        self.flicker = rng.integers(0, n, n)
+        self.last_settle = float(self.settles.max())
+        self.reveal = self.last_settle + 2
+        self.lines_at = self.reveal + self.ROLL - 6
+        self.end = self.lines_at + len(c.stat_lines) * self.LINE_STEP + self.LINE_SLIDE
+        self.total = self.INTRO + int(self.end) + 12
+        self.years = len(c.colours)
+        self.number_pos = c.number.get_position()
+        self.suffix_y = c.suffix.get_position()[1]
+        self.line_pos = [line.get_position() for line in c.stat_lines]
+        # Each stripe's rectangle in figure coordinates, for revealing the coastline stripe by stripe.
+        bottom = 1 - (yr.Cover.BAND_TOP + yr.Cover.BAND_HEIGHT) / yr.H
+        top = 1 - yr.Cover.BAND_TOP / yr.H
+        self.stripe_rects = [(i / n, bottom, (i + 1.02) / n, top) for i in range(n)]
+
+    def draw(self, frame: int) -> None:
+        c = self.cover
+        colours, n = c.colours, len(c.colours)
+        # The intro (the grid thumbnail) shows the finished stripes but keeps the answer back: no stat, no
+        # markers. Afterwards the band starts empty too.
+        intro = frame < self.INTRO
+        frame = self.end + 100 if intro else frame - self.INTRO
+        shown = []
+        for i, stripe in enumerate(c.stripes):
+            age = frame - self.starts[i]
+            stripe.set_visible(age >= 0)
+            if age < 0:
+                continue
+            shown.append(i)
+            flicker_colour = colours[(self.flicker[i] + int(age) // self.FLICKER_STEP) % n]
+            stripe.set_facecolor(colours[i] if frame >= self.settles[i] else flicker_colour)
+        if c.outline is not None:
+            c.outline.set_visible(bool(shown))
+            if shown:
+                vertices, codes = [], []
+                for i in shown:
+                    x0, y0, x1, y1 = self.stripe_rects[i]
+                    vertices += [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
+                    codes += [MplPath.MOVETO, MplPath.LINETO, MplPath.LINETO, MplPath.LINETO, MplPath.CLOSEPOLY]
+                c.outline.set_clip_path(MplPath(vertices, codes), transform=self.fig.transFigure)
+
+        if intro:
+            frame = -1  # the answer and its markers have not started
+        # The markers pop up from their tips as their stripes settle; the year labels fade in with them.
+        for (marker, cx), i in zip(c.markers, c.marked_indices):
+            grow = ease_out_back(progress(frame, self.settles[i], 8))
+            marker.set_visible(grow > 0)
+            marker.set_xy(c.marker_points(cx, max(grow, 0.01)))
+        c.marked_label.set_alpha(ease_out(progress(frame, self.settles[c.marked_indices[0]], 10)))
+        c.first_label.set_alpha(ease_out(progress(frame, self.last_settle, 12)))
+
+        # The rank rolls down from the number of years to its value while it rises and fades in.
+        roll = progress(frame, self.reveal, self.ROLL)
+        rank = int(round(self.years - (self.years - c.rank) * ease_out(roll)))
+        rise = (1 - ease_out(roll)) * 40 / yr.H
+        alpha = ease_out(progress(frame, self.reveal, 8))
+        c.number.set_text(str(rank))
+        c.number.set_position((self.number_pos[0], self.number_pos[1] - rise))
+        c.suffix.set_text(yr.ordinal_suffix(rank))
+        c.suffix.set_position((c.suffix_x() / yr.W, self.suffix_y - rise))
+        for artist in (c.number, c.suffix):
+            artist.set_alpha(alpha)
+        # Then its lines slide in from the right, one after another.
+        for k, (line, (x, y)) in enumerate(zip(c.stat_lines, self.line_pos)):
+            slide = ease_out(progress(frame, self.lines_at + k * self.LINE_STEP, self.LINE_SLIDE))
+            line.set_alpha(slide)
+            line.set_position((x + (1 - slide) * 40 / yr.W, y))
 
 
 # --- 02 Seasonal: every year, then this one ------------------------------------------------
@@ -279,38 +379,45 @@ class CalendarToBars(Animation):
         self.counter.set_text(f"{landed_warm} days above normal" if frame >= self.FLY else "")
 
 
-# --- 04 Stripes: bars become stripes --------------------------------------------------------------
+# --- 04 Stripes: stripes become bars --------------------------------------------------------------
 
-class BarsToStripes(Animation):
-    # The bars and trend line are complete by about frame 98; the stripes form after PAUSE.
-    MORPH = 98 + PAUSE
+class StripesToBars(Animation):
+    """The year stripes flicker in at random on a blank page, as on the cover; after PAUSE each
+    stripe shrinks into its year's bar, then the axis and trend line come in."""
+    FLICKER, FLICKER_STEP = CoverStripes.FLICKER, CoverStripes.FLICKER_STEP
+    LABEL_FADE = 15
 
     def __init__(self, review: Review) -> None:
         r = review
         self.r = r
         self.fig = yr.new_figure()
         yr.header(self.fig, r, f"{len(r.years)} years in\none strip",
-                  f"Each year's average difference from 1982–2011,\nturned into a stripe ({r.year} {r.to_date})")
+                  f"Each year's average difference from 1982–2011,\nas a stripe, then as a bar ({r.year} {r.to_date})")
         ax = pixel_axes(self.fig)
         self.values = r.annual.to_numpy()
         n = len(self.values)
-        # Zero line at y=980: warm bars may rise 380 px, cool bars drop at most 190 px so they stay clear
-        # of the footer (which starts at y=1208).
-        self.zero = 980
-        self.scale = min(380 / max(0.9, float(np.nanmax(self.values)) + 0.1),
-                         190 / max(0.4, abs(float(np.nanmin(self.values))) + 0.05))
+        # The bars fill from under the trend label (y=510) to just above the footer (which starts at y=1208).
+        warmest = max(0.9, float(np.nanmax(self.values)) + 0.1)
+        coldest = max(0.4, abs(float(np.nanmin(self.values))) + 0.05)
+        self.scale = (1170 - 510) / (warmest + coldest)
+        self.zero = 510 + warmest * self.scale
+        rng = np.random.default_rng(11)
+        self.starts = np.arange(n) * 2.0 + rng.uniform(0, 40, n)
+        self.flicker = rng.integers(0, n, n)
+        self.settled_at = float(self.starts.max()) + self.FLICKER
+        self.morph_at = self.settled_at + PAUSE
         slot = 888 / n
         stripe_w = 936 / n
+        self.stripe_colours = [yr.anomaly_colour(v, yr.Stripes.EDGES) for v in self.values]
         self.bars = []
         for i, v in enumerate(self.values):
-            stripe_colour = yr.anomaly_colour(v, yr.Stripes.EDGES)
+            stripe_colour = self.stripe_colours[i]
             bar_colour = stripe_colour if abs(v) >= yr.Stripes.EDGES[0] else "#c3cbd2"
-            x = 120 + i * slot + slot * 0.14
-            bar = (x, self.zero - max(v, 0) * self.scale, slot * 0.72, abs(v) * self.scale)
+            bar = (120 + i * slot + slot * 0.14, self.zero - max(v, 0) * self.scale, slot * 0.72, abs(v) * self.scale)
             stripe = (72 + i * stripe_w, 380, stripe_w + 0.6, 600)
-            patch = ax.add_patch(Rectangle(bar[:2], 0, 0, linewidth=0, color=bar_colour, zorder=3))
-            self.bars.append({"v": v, "bar": bar, "stripe": stripe, "patch": patch, "from": bar_colour, "to": stripe_colour,
-                              "grow": i * 1.3, "morph": self.MORPH + abs(i - n / 2) * 0.6})
+            patch = ax.add_patch(Rectangle(stripe[:2], stripe[2], stripe[3], linewidth=0, color=stripe_colour, zorder=3, visible=False))
+            self.bars.append({"v": v, "bar": bar, "stripe": stripe, "patch": patch, "from": stripe_colour, "to": bar_colour,
+                              "morph": self.morph_at + abs(i - n / 2) * 0.6})
         self.axis = [ax.plot([120, 1008], [self.zero] * 2, color="#9aa6b1", linewidth=1.2, zorder=1)[0]]
         for t in (-0.4, 0.4, 0.8):
             yy = self.zero - t * self.scale
@@ -323,72 +430,66 @@ class BarsToStripes(Animation):
         self.trend_y = self.zero - (intercept + slope * years) * self.scale
         self.trend = ax.plot([], [], color=yr.INK, linewidth=2.5, linestyle=(0, (6, 4)), zorder=4)[0]
         self.trend_label = ax.text(120, 470, f"Trend {r.trend_per_decade:+.2f}°C per decade", fontsize=26 * 0.72, color=yr.INK, alpha=0)
-        self.axis.extend([self.trend, self.trend_label])
         self.year_labels = [ax.text(72, 1006, str(r.years[0]), fontsize=22 * 0.72, color=yr.INK2, va="top", alpha=0),
                             ax.text(1008, 1006, str(r.year), fontsize=22 * 0.72, color=yr.INK2, va="top", ha="right", alpha=0)]
-        self.counter = yr.text(self.fig, 1008, 392, "", 34, yr.INK, "bold", ha="right")
         yr.footer(self.fig, 4, yr.PAGES)
-        self.total = self.MORPH + 63
+        # Morphs end about 50 frames after morph_at; the trend draws over 22 and its label fades in over 10.
+        self.axis_at = self.morph_at + 30
+        self.trend_at = self.morph_at + 50
+        self.total = int(self.trend_at) + 22 + 10 + 20
 
     def draw(self, frame: int) -> None:
-        r = self.r
-        grown = 0
-        for b in self.bars:
+        n = len(self.bars)
+        for i, b in enumerate(self.bars):
+            age = frame - self.starts[i]
+            b["patch"].set_visible(age >= 0)
+            if age < 0:
+                continue
             morph = ease_in_out(progress(frame, b["morph"], 36))
             if morph <= 0:
-                h = ease_out_back(progress(frame, b["grow"], 14))
-                x, top, w, height = b["bar"]
-                full_h = height * h
-                y = self.zero - full_h if b["v"] >= 0 else self.zero
-                set_rect(b["patch"], (x, y, w, full_h))
-                b["patch"].set_facecolor(b["from"])
-                grown += progress(frame, b["grow"], 1) >= 1
+                set_rect(b["patch"], b["stripe"])
+                settled = age >= self.FLICKER
+                flicker = self.stripe_colours[(self.flicker[i] + int(age) // self.FLICKER_STEP) % n]
+                b["patch"].set_facecolor(b["from"] if settled else flicker)
             else:
-                set_rect(b["patch"], lerp_rect(b["bar"], b["stripe"], morph))
+                set_rect(b["patch"], lerp_rect(b["stripe"], b["bar"], morph))
                 b["patch"].set_facecolor(mix(b["from"], b["to"], morph))
-        draw_trend = ease_in_out(progress(frame, 72, 22))
+        labels = ease_out(progress(frame, self.settled_at, self.LABEL_FADE)) * (1 - ease_out(progress(frame, self.morph_at, 10)))
+        for label in self.year_labels:
+            label.set_alpha(labels)
+        fade_in = ease_out(progress(frame, self.axis_at, 15))
+        for artist in self.axis:
+            artist.set_alpha(fade_in)
+        draw_trend = ease_in_out(progress(frame, self.trend_at, 22))
         if draw_trend > 0:
             k = max(2, int(len(self.trend_x) * draw_trend))
             self.trend.set_data(self.trend_x[:k], self.trend_y[:k])
-        fade_out = 1 - ease_out(progress(frame, self.MORPH - 4, 14))
-        self.trend_label.set_alpha(ease_out(progress(frame, 88, 10)) * fade_out)
-        for artist in self.axis:
-            if artist is not self.trend_label:
-                artist.set_alpha(fade_out)
-        for label in self.year_labels:
-            label.set_alpha(ease_out(progress(frame, self.MORPH + 33, 12)))
-        if frame < self.MORPH:
-            i = min(len(r.years) - 1, max(0, grown - 1))
-            self.counter.set_text(f"{r.years[i]}  {self.values[i]:+.2f}°")
-        else:
-            self.counter.set_alpha(1 - ease_out(progress(frame, self.MORPH, 10)))
+        self.trend_label.set_alpha(ease_out(progress(frame, self.trend_at + 22, 10)))
 
 
 # --- 05 Heatmap: sort into decades ------------------------------------------------------------------
 
 class SortIntoDecades(Animation):
+    """The month grid fills in, then every month flies into its decade's column: months warmer than the
+    1982-2011 average stack up above a line for that average, colder ones hang below it, so the
+    shift from below to above reads at a glance. A caption then spells out the first and last decade."""
     LEFT, TOP, WIDTH, HEIGHT = 150, 364, 858, 786
     # The grid has filled by about frame 61; the months sort into decades after PAUSE.
     FLY = 61 + PAUSE
+    # The sorted columns fit between the caption (and the percentages over the columns) and the decade labels.
+    STACK_TOP, STACK_BOTTOM = 510, 1130
 
     def __init__(self, review: Review) -> None:
         r = review
         self.r = r
         self.fig = yr.new_figure()
         yr.header(self.fig, r, "Warm months have\nbecome the norm",
-                  "Every month since 1982, then sorted by decade,\nfrom coldest (bottom) to warmest (top)")
+                  "Every month since 1982, then sorted by decade into\nwarmer (above) or colder (below) than average")
         ax = pixel_axes(self.fig)
         n_years = len(r.years)
         px, py = self.WIDTH / 12, self.HEIGHT / n_years
-        groups = self.decades(r.years)
-        block_cols, cell_w, cell_h, pitch_x, pitch_y = 6, 22, 15, 24, 17
-        gap = (self.WIDTH - len(groups) * block_cols * pitch_x) / (len(groups) - 1)
-        base = 1110
-        rng = np.random.default_rng(7)
-        self.cells = []
-        self.labels = []
-        max_rows = 0
-        for g, (label, years) in enumerate(groups):
+        groups = []
+        for label, years in self.decades(r.years):
             members = []
             for year in years:
                 i = r.years.index(year)
@@ -396,25 +497,51 @@ class SortIntoDecades(Animation):
                     value = r.monthly.iloc[i].get(m + 1, np.nan)
                     if np.isfinite(value):
                         members.append((value, i, m))
-            members.sort()
+            # Nearest the line first: the mildest warm months at the bottom of the warm stack, and so on out.
+            above = sorted(v for v in members if v[0] > 0)
+            below = sorted((v for v in members if v[0] <= 0), reverse=True)
+            groups.append((label, above, below))
+        block_cols, cell_w, pitch_x = 6, 22, 24
+        rows = lambda count: int(np.ceil(count / block_cols))
+        max_above = max(rows(len(a)) for _, a, _ in groups)
+        max_below = max(rows(len(b)) for _, _, b in groups)
+        pitch_y = min(20.0, (self.STACK_BOTTOM - self.STACK_TOP) / max(1, max_above + max_below))
+        cell_h = pitch_y - 3
+        line_y = self.STACK_TOP + max_above * pitch_y
+        gap = (self.WIDTH - len(groups) * block_cols * pitch_x) / (len(groups) - 1)
+        rng = np.random.default_rng(7)
+        self.cells = []
+        self.labels = []
+        shares = []
+        for g, (label, above, below) in enumerate(groups):
             block_left = self.LEFT + g * (block_cols * pitch_x + gap)
-            for k, (value, i, m) in enumerate(members):
-                row, col = divmod(k, block_cols)
+            placed = [(v, i, m, block_left + (k % block_cols) * pitch_x, line_y - (k // block_cols + 1) * pitch_y)
+                      for k, (v, i, m) in enumerate(above)]
+            placed += [(v, i, m, block_left + (k % block_cols) * pitch_x, line_y + 3 + (k // block_cols) * pitch_y)
+                       for k, (v, i, m) in enumerate(below)]
+            for value, i, m, x, y in placed:
                 grid = (self.LEFT + m * px + px * 0.06, self.TOP + i * py + py * 0.08, px * 0.88, py * 0.84)
-                sorted_rect = (block_left + col * pitch_x, base - (row + 1) * pitch_y, cell_w, cell_h)
                 patch = ax.add_patch(Rectangle(grid[:2], 0, 0, linewidth=0, color=yr.anomaly_colour(value, yr.Heatmap.EDGES), zorder=3))
-                self.cells.append({"grid": grid, "sorted": sorted_rect, "patch": patch,
+                self.cells.append({"grid": grid, "sorted": (x, y, cell_w, cell_h), "patch": patch,
                                    "pop": i * 0.9 + m * 1.2, "fly": self.FLY + rng.random() * 34})
-            rows = int(np.ceil(len(members) / block_cols))
-            max_rows = max(max_rows, rows)
-            warm_share = 100 * sum(v > 0 for v, _, _ in members) / max(1, len(members))
+            share = 100 * len(above) / max(1, len(above) + len(below))
+            shares.append((label, share))
             centre = block_left + block_cols * pitch_x / 2
-            self.labels.append(ax.text(centre, base + 16, label, fontsize=22 * 0.72, color=yr.INK2, ha="center", va="top", alpha=0))
-            self.labels.append(ax.text(centre, base - rows * pitch_y - 14, f"{warm_share:.0f}%", fontsize=34 * 0.72,
+            self.labels.append(ax.text(centre, line_y + max_below * pitch_y + 16, label, fontsize=22 * 0.72, color=yr.INK2,
+                                       ha="center", va="top", alpha=0))
+            self.labels.append(ax.text(centre, line_y - rows(len(above)) * pitch_y - 10, f"{share:.0f}%", fontsize=34 * 0.72,
                                        color=yr.INK, fontweight="bold", ha="center", va="bottom", alpha=0))
-        caption_y = base - max_rows * pitch_y - 64
-        self.labels.append(ax.text(self.LEFT, caption_y, "Share of months above normal", fontsize=24 * 0.72,
-                                   color=yr.INK2, va="bottom", alpha=0))
+        # The average line and its side labels come in as the months fly, so the sort has something to sort against.
+        self.line_artists = [
+            ax.plot([72, 1008], [line_y + 1.5] * 2, color=yr.NAVY, linewidth=2, linestyle=(0, (5, 4)), zorder=4)[0],
+            ax.text(72, line_y - 8, "Warmer", fontsize=18 * 0.72, color=yr.WARM[2], fontweight="bold", va="bottom"),
+            ax.text(72, line_y + 10, "Colder", fontsize=18 * 0.72, color=yr.COOL[1], fontweight="bold", va="top"),
+        ]
+        (first, first_share), (last, last_share) = shares[0], shares[-1]
+        self.labels.append(ax.text(72, 360, "Months above the line were warmer than the 1982–2011 average",
+                                   fontsize=24 * 0.72, color=yr.INK2, va="top", alpha=0))
+        self.labels.append(ax.text(72, 398, f"{first_share:.0f}% of months in {first}; {last_share:.0f}% in {last}",
+                                   fontsize=32 * 0.72, color=yr.INK, fontweight="bold", va="top", alpha=0))
 
         self.grid_labels = []
         for m in range(12):
@@ -425,7 +552,8 @@ class SortIntoDecades(Animation):
                 self.grid_labels.append(ax.text(self.LEFT - 10, self.TOP + (i + 0.5) * py, str(year), fontsize=18 * 0.72,
                                                 color=yr.INK2, ha="right", va="center"))
         yr.footer(self.fig, 5, yr.PAGES)
-        self.total = self.FLY + 110
+        # Longer than the other slides: the caption at the end needs reading time.
+        self.total = self.FLY + 140
 
     @staticmethod
     def decades(years: list[int]) -> list[tuple[str, list[int]]]:
@@ -448,15 +576,18 @@ class SortIntoDecades(Animation):
         fade = 1 - ease_out(progress(frame, self.FLY - 2, 14))
         for label in self.grid_labels:
             label.set_alpha(fade)
+        for artist in self.line_artists:
+            artist.set_alpha(ease_out(progress(frame, self.FLY + 10, 14)))
         appear = ease_out(progress(frame, self.FLY + 75, 14))
         for label in self.labels:
             label.set_alpha(appear)
 
 
 ANIMATIONS = [
+    ("01-cover", CoverStripes),
     ("02-seasonal", SeasonalSweep),
     ("03-daily-departure", CalendarToBars),
-    ("04-stripes", BarsToStripes),
+    ("04-stripes", StripesToBars),
     ("05-heatmap", SortIntoDecades),
 ]
 
