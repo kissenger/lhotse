@@ -4,7 +4,7 @@ h1 {
 }
 
 h2 {
-  margin-top: 0.5rem;
+  margin-top: 1.75rem;
 }
 
 p {
@@ -16,6 +16,12 @@ code {
   padding: 0.15em 0.4em;
   border-radius: 3px;
   font-size: 0.9em;
+}
+
+.last-updated {
+  margin-top: 2rem;
+  font-size: 0.9em;
+  color: #666;
 }
 
 .back-link {
