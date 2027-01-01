@@ -91,6 +91,10 @@ export const serverRoutes: ServerRoute[] = [
     renderMode: RenderMode.Client
   },
   {
+    path: 'site-stats',
+    renderMode: RenderMode.Client
+  },
+  {
     path: 'orders/manual/:orderNumber',
     renderMode: RenderMode.Client
   },

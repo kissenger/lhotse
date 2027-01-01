@@ -1,0 +1,113 @@
+<main class="site-stats-page">
+  <div class="static-div">
+    <div class="toolbar-row">
+      <a routerLink="/dashboard" class="toolbar-link">← Dashboard</a>
+      <h1>Stats</h1>
+    </div>
+    <div class="toolbar-row toolbar-actions">
+      @for (preset of presets; track preset.days) {
+        <button type="button" class="formButton" [class.active]="activePreset === preset.days"
+                (click)="choosePreset(preset.days)" [disabled]="loading">{{ preset.label }}</button>
+      }
+      <label class="date-field">From <input type="date" [value]="from" (change)="setFrom($any($event.target).value)"></label>
+      <label class="date-field">To <input type="date" [value]="to" (change)="setTo($any($event.target).value)"></label>
+      <button type="button" class="formButton btn-save" (click)="load()" [disabled]="loading">{{ loading ? 'Loading…' : 'Show' }}</button>
+    </div>
+  </div>
+
+  <div class="scrolling-div site-stats-content">
+    @if (sessions; as s) {
+      <section class="tiles">
+        <div class="tile"><span class="tile-value">{{ s.visitors | number }}</span><span class="tile-label">Visitors</span></div>
+        <div class="tile"><span class="tile-value">{{ s.pageviews | number }}</span><span class="tile-label">Page views</span></div>
+        <div class="tile"><span class="tile-value">{{ s.sessions | number }}</span><span class="tile-label">Visits</span></div>
+        <div class="tile"><span class="tile-value">{{ s.pagesPerSession | number:'1.0-1' }}</span><span class="tile-label">Pages per visit</span></div>
+        <div class="tile"><span class="tile-value">{{ s.bounceRate | number:'1.0-0' }}%</span><span class="tile-label">One-page visits</span></div>
+        <div class="tile"><span class="tile-value">{{ duration(s.medianSessionSeconds) }}</span><span class="tile-label">Typical visit length</span></div>
+        <div class="tile"><span class="tile-value">{{ duration(s.avgEngagedSecondsPerView) }}</span><span class="tile-label">Avg time on a page</span></div>
+      </section>
+
+      <section class="settings-card">
+        <h2>Page views per day</h2>
+        <p class="readout">
+          @if (hovered; as h) {
+            <strong>{{ shortDate(h.day) }}</strong>: {{ h.pageviews }} page views, {{ h.visitors }} visitors, {{ h.sessions }} visits
+          } @else {
+            Hover or tap a bar for that day's numbers.
+          }
+        </p>
+        <p class="scale-note">Top line: {{ maxViews }} page views a day</p>
+        <svg class="chart" [attr.viewBox]="'0 0 ' + chart.width + ' ' + chart.height" preserveAspectRatio="none"
+             role="img" [attr.aria-label]="'Page views per day, up to ' + maxViews + ' a day'" (mouseleave)="hovered = null">
+          <line class="gridline" x1="0" [attr.x2]="chart.width" [attr.y1]="chart.top" [attr.y2]="chart.top" />
+          <line class="baseline" x1="0" [attr.x2]="chart.width" [attr.y1]="chart.height - chart.bottom" [attr.y2]="chart.height - chart.bottom" />
+          @for (bar of bars; track bar.day.day) {
+            <g (mouseenter)="hovered = bar.day" (click)="hovered = bar.day" [class.dim]="hovered && hovered !== bar.day">
+              @if (bar.path) { <path class="bar" [attr.d]="bar.path" /> }
+              <rect class="hit" [attr.x]="bar.x" y="0" [attr.width]="bar.width" [attr.height]="chart.height - chart.bottom" />
+            </g>
+          }
+        </svg>
+        <div class="axis">
+          @for (label of axisLabels; track label.x) {
+            <span [style.left.%]="label.x / chart.width * 100" [class]="'axis-label anchor-' + label.anchor">{{ label.text }}</span>
+          }
+        </div>
+        <details>
+          <summary>Show as a table</summary>
+          <table class="counts-table">
+            <thead><tr><th scope="col">Day</th><th scope="col">Page views</th><th scope="col">Visitors</th><th scope="col">Visits</th><th scope="col">One-page visits</th><th scope="col">Typical visit</th></tr></thead>
+            <tbody>
+              @for (bar of bars; track bar.day.day) {
+                <tr><td>{{ shortDate(bar.day.day) }}</td><td>{{ bar.day.pageviews }}</td><td>{{ bar.day.visitors }}</td><td>{{ bar.day.sessions }}</td>
+                    <td>{{ bar.day.bounceRate | number:'1.0-0' }}%</td><td>{{ duration(bar.day.medianSessionSeconds) }}</td></tr>
+              }
+            </tbody>
+          </table>
+        </details>
+      </section>
+
+      <div class="table-grid">
+        @for (def of tableDefs; track def.by) {
+          <section class="settings-card">
+            <h2>{{ def.title }}</h2>
+            @if (rowsFor(def.by).length) {
+              <table class="counts-table stats-table">
+                <thead><tr><th scope="col">{{ def.keyLabel }}</th><th scope="col">Views</th><th scope="col">Visitors</th><th scope="col">Avg time</th></tr></thead>
+                <tbody>
+                  @for (row of rowsFor(def.by); track row.key) {
+                    <tr><td class="key">{{ row.key ?? emptyKey(def.by) }}</td><td>{{ row.views }}</td><td>{{ row.visitors }}</td><td>{{ duration(row.avgEngagedSeconds) }}</td></tr>
+                  }
+                </tbody>
+              </table>
+            } @else {
+              <p>No data.</p>
+            }
+          </section>
+        }
+        <section class="settings-card">
+          <h2>Landing pages</h2>
+          @if (s.entryPages.length) {
+            <table class="counts-table stats-table">
+              <thead><tr><th scope="col">Page</th><th scope="col">Visits started here</th></tr></thead>
+              <tbody>
+                @for (row of s.entryPages; track row.path) {
+                  <tr><td class="key">{{ row.path }}</td><td>{{ row.sessions }}</td></tr>
+                }
+              </tbody>
+            </table>
+          } @else {
+            <p>No data.</p>
+          }
+        </section>
+      </div>
+
+      <p class="settings-help footnote">
+        Dates are UTC. Visitors are counted per day, so someone who comes back on another day counts again.
+        Recording started on 1 January 2027. Admin pages, bots and browsers that ask not to be tracked aren't counted.
+      </p>
+    } @else if (loading) {
+      <p>Loading…</p>
+    }
+  </div>
+</main>

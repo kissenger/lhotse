@@ -8,6 +8,7 @@ another machine). The data comes from a cookie-free browser beacon (`src/server-
 
 - Base URL: `https://snorkelology.co.uk`
 - Every request needs the API key as a Bearer token: `Authorization: Bearer <STATS_API_KEY>`.
+- The admin Stats page (`/site-stats` on the admin site) reads the same endpoints with the admin login cookie instead of the key. A request that sends an Authorization header is always checked against the key.
 - The key is set on the server as the `STATS_API_KEY` environment variable. Without it the
   endpoints answer 404. A wrong key gets 401.
 - Limit: 60 requests a minute. Responses are never cached.

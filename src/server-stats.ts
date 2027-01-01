@@ -1,5 +1,6 @@
-// Page-view stats: a cookie-free browser beacon writes one document per page view, and a read-only API,
-// protected by the STATS_API_KEY bearer token, serves summaries and raw rows to analysis tools.
+// Page-view stats: a cookie-free browser beacon writes one document per page view, and a read-only API
+// serves summaries and raw rows. Analysis tools use the STATS_API_KEY bearer token; the admin Stats page
+// uses the normal admin login cookie instead.
 // See tools/stats-api.md for how to query it.
 //
 // Privacy: no IP address, cookie or lasting ID is stored. `visitor` is sha256(daily salt + IP + user
@@ -10,6 +11,7 @@ import rateLimit from 'express-rate-limit';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { PageviewModel, StatsSaltModel } from '../schema/pageview';
 import { GROUP_FIELDS, parseHit, parseRange, summariseSessions, SessionView } from './server-stats-utils';
+import { requireAdmin, verifyToken } from './server-auth';
 import 'dotenv/config';
 
 const stats = express();
@@ -94,8 +96,17 @@ function requireStatsKey(req: express.Request, res: express.Response, next: expr
   next();
 }
 
+/** The bearer key when an Authorization header is sent, otherwise an admin login. */
+function requireStatsAccess(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (!req.get('authorization') && (req as any).cookies?.__sn_token) {
+    verifyToken(req, res, () => requireAdmin(req, res, next));
+    return;
+  }
+  requireStatsKey(req, res, next);
+}
+
 type Handler = (req: express.Request, res: express.Response) => Promise<void>;
-const guarded = (handler: Handler) => [readRateLimit, requireStatsKey, (req: express.Request, res: express.Response) => {
+const guarded = (handler: Handler) => [readRateLimit, requireStatsAccess, (req: express.Request, res: express.Response) => {
   handler(req, res).catch((err) => {
     console.error('stats read failed', err);
     res.status(500).json({ error: 'Stats query failed' });
