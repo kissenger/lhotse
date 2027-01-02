@@ -1,0 +1,133 @@
+<section class="wf" aria-label="Wetsuit finder">
+  <div class="wf__inputs">
+    <fieldset class="wf__field">
+      <legend class="wf__label">1. How much do you feel the cold?</legend>
+      <div class="wf__segments">
+        @for (option of sensitivities; track option.value) {
+          <label class="wf__segment" [class.wf__segment--on]="sensitivity === option.value">
+            <input type="radio" name="wf-sensitivity" [value]="option.value" [checked]="sensitivity === option.value"
+                   (change)="onSensitivity(option.value)" />
+            <span>{{ option.label }}</span>
+          </label>
+        }
+      </div>
+    </fieldset>
+
+    <div class="wf__field">
+      <label class="wf__label" for="wf-month">2. When are you going?</label>
+      <select id="wf-month" class="wf__select" [value]="month" (change)="onMonth($any($event.target).value)">
+        @for (name of monthNames; track name; let i = $index) {
+          <option [value]="i + 1" [selected]="i + 1 === month">{{ name }}</option>
+        }
+      </select>
+    </div>
+
+    <div class="wf__field">
+      <label class="wf__label" for="wf-site">3. Where are you snorkelling?</label>
+      <select id="wf-site" class="wf__select" [value]="selectedSiteId" (change)="onSiteSelected($any($event.target).value)"
+              [disabled]="!sites.length">
+        <option value="" [selected]="!selectedSiteId">{{ sites.length ? 'Choose a snorkelling site…' : 'Loading snorkelling sites…' }}</option>
+        @for (county of counties; track county.name) {
+          <optgroup [label]="county.name">
+            @for (site of county.sites; track site.id) {
+              <option [value]="site.id" [selected]="selectedSiteId === '' + site.id">{{ site.name }}</option>
+            }
+          </optgroup>
+        }
+      </select>
+      <p class="wf__hint">
+        Or tap a site or any point on the coast on the map, or
+        <button type="button" class="wf__link-button" (click)="useMyLocation()" [disabled]="locating || !isBrowser">
+          {{ locating ? 'finding you…' : 'use your location' }}</button>.
+      </p>
+      @if (locateError) {
+        <p class="wf__hint wf__hint--error">{{ locateError }}</p>
+      }
+    </div>
+  </div>
+
+  <div class="wf__map-wrap">
+    <div class="wf__map" #mapContainer></div>
+    @if (mapState !== 'ready') {
+      <div class="wf__map-overlay">
+        @if (mapState === 'failed') {
+          The map could not load. You can still choose a site from the list.
+        } @else if (!isBrowser) {
+          The map needs JavaScript.
+        } @else {
+          Loading the map…
+        }
+      </div>
+    }
+  </div>
+
+  <div class="wf__result" aria-live="polite">
+    @if (!place) {
+      <p class="wf__placeholder">Choose a place to see its sea temperatures and a suggested wetsuit.</p>
+    } @else if (lookupState === 'loading') {
+      <p class="wf__placeholder">Looking up sea temperatures near {{ place.label }}…</p>
+    } @else if (lookupState === 'failed') {
+      <p class="wf__placeholder">
+        The sea temperatures could not be loaded.
+        <button type="button" class="wf__link-button" (click)="retryLookup()">Try again</button>
+      </p>
+    } @else if (lookupState === 'ready' && lookup) {
+      @if (!hasAnyMonth) {
+        <p class="wf__placeholder">There is no satellite sea data near {{ place.label }}. Choose a point on the coast.</p>
+      } @else {
+        <h3 class="wf__place">{{ place.label }} in {{ monthName }}</h3>
+
+        @if (monthTemperatures; as t) {
+          <div class="wf__cards">
+            <div class="wf__card">
+              <p class="wf__card-label">Sea temperature</p>
+              <p class="wf__card-value">{{ format(t.lowC) }} to {{ format(t.highC) }}</p>
+              <p class="wf__card-note">on 8 days in 10 in {{ monthName }} {{ lookup.firstYear }}–{{ lookup.lastYear }}; typically {{ format(t.typicalC) }}</p>
+            </div>
+            @if (recommendation; as r) {
+              <div class="wf__card wf__card--suit" [style.border-color]="r.band.colour">
+                <p class="wf__card-label">Suggested wetsuit</p>
+                <p class="wf__card-value">{{ r.band.suit }}</p>
+                <p class="wf__card-note">{{ r.accessories }}</p>
+              </div>
+            }
+          </div>
+          @if (recommendation?.coldDayBand; as coldBand) {
+            <p class="wf__note">On the coldest days that month (about 1 in 10, below {{ format(t.lowC) }}), a {{ coldBand.suit }} would be more comfortable.</p>
+          }
+          <p class="wf__small">
+            Measured by satellite {{ t.distanceKm < 1 ? 'under 1' : t.distanceKm.toFixed(0) }} km from the point you chose.
+            Shallow bays and rock pools can be warmer than this on sunny summer days, and colder in winter.
+          </p>
+        } @else {
+          <p class="wf__placeholder">There were too few clear-sky satellite readings near here in {{ monthName }}. Try a nearby point or another month.</p>
+        }
+
+        <figure class="wf__strip">
+          <figcaption class="wf__small">Sea temperature through the year: the bar spans 8 days in 10, coloured by suggested wetsuit</figcaption>
+          <div class="wf__bars">
+            <div class="wf__axis" aria-hidden="true"><span>22°</span><span>13°</span><span>4°</span></div>
+            @for (bar of monthBars; track bar.name; let i = $index) {
+              <button type="button" class="wf__bar-col" [class.wf__bar-col--on]="bar.selected" [attr.aria-label]="bar.title"
+                      [title]="bar.title" (click)="onMonth('' + (i + 1))">
+                <span class="wf__bar-track">
+                  @if (!bar.missing) {
+                    <span class="wf__bar" [style.bottom.%]="bar.bottom" [style.height.%]="bar.height" [style.background]="bar.colour"></span>
+                  }
+                </span>
+                <span class="wf__bar-label">{{ bar.initial }}</span>
+              </button>
+            }
+          </div>
+          <div class="wf__key">
+            @for (band of bands; track band.thickness) {
+              <span class="wf__key-item"><span class="wf__key-swatch" [style.background]="band.colour"></span>{{ band.thickness }}</span>
+            }
+          </div>
+        </figure>
+      }
+    }
+  </div>
+
+  <p class="wf__credit">Data: E.U. Copernicus Marine Service (doi:10.48670/moi-00311). A guide only: everyone's different, so dress warmer if in doubt.</p>
+</section>

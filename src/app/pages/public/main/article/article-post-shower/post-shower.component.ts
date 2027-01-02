@@ -16,8 +16,11 @@ import { buildYouTubeEmbedUrl } from '@shared/utils/youtube-url';
 import { appImageUrl } from '@shared/utils/image-url';
 import { environment } from '@environments/environment';
 import { SstChartComponent } from '@shared/components/sst-chart/sst-chart.component';
+import { WetsuitFinderComponent } from '@shared/components/wetsuit-finder/wetsuit-finder.component';
 
 const LIVE_SST_PLOT_PATH = '/api/copernicus/current-temperature-plot';
+/** A section whose image is this path shows the interactive wetsuit finder. */
+const WETSUIT_FINDER_PATH = '/api/wetsuit-finder';
 
 /** Article plus previous/next links: what get-post-by-slug and get-last-and-next-slugs return together. */
 type ArticlePageData = {
@@ -39,7 +42,7 @@ const ARTICLE_PAGE_STATE = makeStateKey<ArticlePageData>('articlePage');
   templateUrl: './post-shower.component.html',
   styleUrl: './post-shower.component.css',
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [KebaberPipe, SanitizerPipe, CommonModule, RouterLink, NgOptimizedImage, LoaderComponent, AffiliateBoxComponent, SstChartComponent, NewsletterSignupComponent]
+  imports: [KebaberPipe, SanitizerPipe, CommonModule, RouterLink, NgOptimizedImage, LoaderComponent, AffiliateBoxComponent, SstChartComponent, WetsuitFinderComponent, NewsletterSignupComponent]
 })
 
 export class PostShowerComponent implements OnDestroy, OnInit {
@@ -160,6 +163,11 @@ export class PostShowerComponent implements OnDestroy, OnInit {
   /** A section image that is the live sea-temperature plot is drawn as the live chart instead. */
   isLiveSstPlot(imgFname: string | undefined): boolean {
     return (imgFname ?? '').split('?')[0] === LIVE_SST_PLOT_PATH;
+  }
+
+  /** A section image of /api/wetsuit-finder is drawn as the interactive wetsuit finder. */
+  isWetsuitFinder(imgFname: string | undefined): boolean {
+    return (imgFname ?? '').trim().split('?')[0] === WETSUIT_FINDER_PATH;
   }
 
   get heroImageSrc(): string {

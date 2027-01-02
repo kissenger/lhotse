@@ -222,6 +222,8 @@
                   <!-- ngSkipHydration: the chart's <noscript> fallback cannot hydrate (browsers with JavaScript read it as
                        text), so the browser renders the chart afresh in place of the server's placeholder. -->
                   <app-sst-chart ngSkipHydration [fallbackSrc]="sectionImageSrc(section.imgFname)" [fallbackAlt]="section.imgAlt"></app-sst-chart>
+                } @else if (isWetsuitFinder(section.imgFname)) {
+                  <app-wetsuit-finder></app-wetsuit-finder>
                 } @else if (!!section.imgFname) {
                   @if (sectionAffiliateUrl(section); as affiliateUrl) {
                     <div class="section-affiliate-row">

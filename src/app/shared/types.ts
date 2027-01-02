@@ -34,6 +34,25 @@ export interface CurrentTemperatureSummary {
   baselineEndYear: number;
 }
 
+/** One month at a point in the wetsuit finder: percentiles of the daily sea temperature over ten years. */
+export interface MonthTemperatures {
+  month: number;          // 1-12
+  lowC: number;           // 10th percentile
+  typicalC: number;       // median
+  highC: number;          // 90th percentile
+  distanceKm: number;     // from the point to the satellite cell these come from
+}
+
+/** The wetsuit finder's answer for a point: /api/wetsuit-finder/sea-temperature. */
+export interface SeaTemperatureLookup {
+  lat: number;
+  lon: number;
+  firstYear: number;
+  lastYear: number;
+  source: string;
+  months: Array<MonthTemperatures | null>;   // January first; null where no sea within reach had data
+}
+
 /** The live sea-temperature chart's data: /api/copernicus/chart-data. Days are 0..364 (no 29 Feb). */
 export interface SstChartData extends CurrentTemperatureSummary {
   currentYear: number;

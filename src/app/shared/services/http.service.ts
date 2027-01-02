@@ -2,7 +2,7 @@
 import { inject, Injectable, PLATFORM_ID, REQUEST_CONTEXT, TransferState, makeStateKey } from '@angular/core';
 import { isPlatformBrowser } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { AuthUser, ArticlePost, CountyDescriptionAdminItem, CountyDescriptionUpsertPayload, CountryDescriptionAdminItem, CountryDescriptionUpsertPayload, CurrentTemperatureSummary, MapFeature, SstChartData, OrgCollectionKey, OrgDocument, OrgListResponse, OrgSettings, OrderStatus, OrderSummary, ShopOutOfOfficeAdminSettings, ShopOutOfOfficePublicSettings } from '@shared/types';
+import { AuthUser, ArticlePost, CountyDescriptionAdminItem, CountyDescriptionUpsertPayload, CountryDescriptionAdminItem, CountryDescriptionUpsertPayload, CurrentTemperatureSummary, MapFeature, SeaTemperatureLookup, SstChartData, OrgCollectionKey, OrgDocument, OrgListResponse, OrgSettings, OrderStatus, OrderSummary, ShopOutOfOfficeAdminSettings, ShopOutOfOfficePublicSettings } from '@shared/types';
 import { PayPalCreateOrder } from '@shared/types';
 import { lastValueFrom} from 'rxjs';
 
@@ -25,6 +25,11 @@ export class HttpService {
 
   async getSstChartData(): Promise<SstChartData> {
     return await lastValueFrom(this._http.get<SstChartData>('/api/copernicus/chart-data'));
+  }
+
+  async getSeaTemperatureAt(lat: number, lon: number): Promise<SeaTemperatureLookup> {
+    const params = { lat: lat.toFixed(4), lon: lon.toFixed(4) };
+    return await lastValueFrom(this._http.get<SeaTemperatureLookup>('/api/wetsuit-finder/sea-temperature', { params }));
   }
 
   /*
