@@ -16,6 +16,7 @@ import { contentStore, startContentStore } from './server-content-store';
 import { organisations } from './server-organisations';
 import { stats } from './server-stats';
 import { wetsuitFinder } from './server-wetsuit-finder';
+import { mediaDrop, startMediaDropSweep } from './server-media-drop';
 import { isNewsletterEnabled, newsletter, startNewsletterJobs } from './server-newsletter';
 import { injectSeoPayloadIntoHtml, upsertMetaTag, type SeoMetaTag, type SeoPayload } from './server-seo-injection';
 import { environment } from './environments/environment';
@@ -401,6 +402,10 @@ app.get('/api/copernicus/chart-data', async (_req, res) => {
 
 // The wetsuit finder's monthly sea-temperature ranges (a committed data file: no database needed).
 app.use(wetsuitFinder(resolve(repoRoot, 'src/server-data/wetsuit-finder-sea-temperatures.json')));
+
+// Media drop for Instagram posting (see server-media-drop.ts). No database, so it sits before the
+// middleware that waits for MongoDB, and before the static files and the Angular pages.
+app.use(mediaDrop);
 
 app.post('/api/refresh-seo-cache', async (req, res) => {
   const secret = process.env['CACHE_REFRESH_SECRET'];
@@ -797,6 +802,7 @@ async function startServer(): Promise<void> {
     // Keep articles and map data in memory; any change to them also refreshes the SEO/route cache.
     startContentStore(() => scheduleSeoCacheRefresh());
     startNewsletterJobs();
+    startMediaDropSweep();
   });
 }
 
