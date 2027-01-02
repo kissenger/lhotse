@@ -216,4 +216,4 @@ function startMediaDropSweep(): void {
   sweepTimer.unref();
 }
 
-export { mediaDrop, startMediaDropSweep, sweepMediaDrop };
+export { mediaDrop, mediaDropDir, mediaDropKey, publicBase, startMediaDropSweep, sweepMediaDrop };

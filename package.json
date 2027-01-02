@@ -20,6 +20,7 @@
     "test:seo": "node ./tests/test-seo.js",
     "test:shop-backend": "node ./tests/test-shop-backend-integration.js",
     "test:media-drop": "node ./tests/test-media-drop.js",
+    "test:ig-queue": "node ./tests/test-ig-queue.js",
     "test:dead-code": "node ./tests/test-dead-code.js",
     "test:dead-code:flow": "node ./tests/test-dead-flow.js",
     "test:dead-code:logic": "node ./tests/test-dead-logic.js",

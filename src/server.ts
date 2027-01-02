@@ -17,6 +17,7 @@ import { organisations } from './server-organisations';
 import { stats } from './server-stats';
 import { wetsuitFinder } from './server-wetsuit-finder';
 import { mediaDrop, startMediaDropSweep } from './server-media-drop';
+import { createIgQueue, startIgQueue } from './server-ig-queue';
 import { isNewsletterEnabled, newsletter, startNewsletterJobs } from './server-newsletter';
 import { injectSeoPayloadIntoHtml, upsertMetaTag, type SeoMetaTag, type SeoPayload } from './server-seo-injection';
 import { environment } from './environments/environment';
@@ -406,6 +407,8 @@ app.use(wetsuitFinder(resolve(repoRoot, 'src/server-data/wetsuit-finder-sea-temp
 // Media drop for Instagram posting (see server-media-drop.ts). No database, so it sits before the
 // middleware that waits for MongoDB, and before the static files and the Angular pages.
 app.use(mediaDrop);
+// Scheduled Instagram posting (see server-ig-queue.ts): no database either. Only production publishes.
+app.use(createIgQueue({ stage: environment.STAGE }));
 
 app.post('/api/refresh-seo-cache', async (req, res) => {
   const secret = process.env['CACHE_REFRESH_SECRET'];
@@ -803,6 +806,7 @@ async function startServer(): Promise<void> {
     startContentStore(() => scheduleSeoCacheRefresh());
     startNewsletterJobs();
     startMediaDropSweep();
+    startIgQueue();
   });
 }
 
