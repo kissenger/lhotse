@@ -57,7 +57,8 @@ async function main() {
     headers: { ...auth(), 'Content-Type': 'video/mp4', 'Content-Length': String(301 * 1024 * 1024) },
     write: (req) => req.write(MP4),   // sends a little, then waits for the answer
   });
-  check(tooBig === 413, `Content-Length over 300 MB: 413 (got ${tooBig})`);
+  // Through Cloudflare (which stops bodies over 100 MB) the connection is dropped instead of a 413.
+  check(tooBig === 413 || tooBig === 'reset', `Content-Length over 300 MB: refused (got ${tooBig})`);
 
   // A JPEG: upload, fetch, fetch part of it, delete.
   const response = await upload(JPEG, 'image/jpeg');
@@ -74,15 +75,16 @@ async function main() {
   check(got.status === 200 && bytes.equals(JPEG), 'GET returns the same bytes');
   check(got.headers.get('content-type') === 'image/jpeg', 'Content-Type image/jpeg');
   check(got.headers.get('cache-control') === 'no-store', 'Cache-Control: no-store');
-  check(got.headers.get('x-robots-tag') === 'noindex', 'X-Robots-Tag: noindex');
+  check((got.headers.get('x-robots-tag') ?? '').includes('noindex'), 'X-Robots-Tag includes noindex');
   const head = await fetch(`${BASE}${path}`, { method: 'HEAD' });
   check(head.status === 200 && head.headers.get('content-length') === String(JPEG.length), 'HEAD gives the length');
   const range = await fetch(`${BASE}${path}`, { headers: { Range: 'bytes=0-9' } });
   check(range.status === 206 && (await range.arrayBuffer()).byteLength === 10, 'Range request: 206 with 10 bytes');
 
   for (const bad of ['/media-drop/..%2F..%2F.env', '/media-drop/../../.env', `/media-drop/${created.id}.png`, `/media-drop/${created.id}.tmp`]) {
+    // 404 from the app; nginx's honeypot (403) or Cloudflare (400) may refuse it first.
     const status = (await fetch(`${BASE}${bad}`)).status;
-    check(status === 404, `${bad}: 404 (got ${status})`);
+    check([400, 403, 404].includes(status), `${bad}: refused (got ${status})`);
   }
 
   check((await fetch(`${BASE}/api/media-drop/${created.id}`, { method: 'DELETE', headers: auth('wrong-key') })).status === 401, 'DELETE with wrong key: 401');
