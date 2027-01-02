@@ -1,6 +1,6 @@
 import {
-  MAX_ITEM_BYTES, MAX_LATE_MS, QueuedPost, cancelOutcome, countHashtags, describeDelay, dueState, publicView, redact,
-  validateNewPost,
+  MAX_ITEM_BYTES, MAX_LATE_MS, QueuedPost, cancelOutcome, countHashtags, crosspostLines, describeDelay, dueState,
+  feedIndexes, mp4DurationSeconds, publicView, redact, validateNewPost, withDefaults,
 } from './server-ig-queue-utils';
 
 const NOW = Date.UTC(2027, 0, 3, 12, 0, 0);
@@ -70,6 +70,86 @@ describe('server-ig-queue-utils', () => {
     });
   });
 
+  describe('Story and Facebook versions', () => {
+    const video = { type: 'video/mp4', bytes: 900 };
+
+    it('leaves old-style requests exactly as they were', () => {
+      const post = validateNewPost(body(), NOW) as any;
+      expect(post.story).toBeNull();
+      expect(post.facebook).toBeFalse();
+      expect(post.media.length).toBe(1);
+    });
+
+    it('takes the Story file as the last item, outside the kind rules', () => {
+      const reel = validateNewPost(body({ media: [video, video], story: { media: 1 }, facebook: true }), NOW) as any;
+      expect(reel.story).toBe(1);
+      expect(reel.facebook).toBeTrue();
+      // A carousel of 10 slides plus its Story image: 11 items.
+      const carousel = validateNewPost(body({ kind: 'carousel', media: [...Array(10).fill(jpeg), jpeg], story: { media: 10 } }), NOW) as any;
+      expect(carousel.story).toBe(10);
+      // The image kind still needs its one JPEG once the Story file is set aside.
+      expect(typeof validateNewPost(body({ kind: 'image', media: [jpeg, video], story: { media: 1 } }), NOW)).toBe('object');
+    });
+
+    it('applies the kind rules to the other items only', () => {
+      expect(validateNewPost(body({ kind: 'carousel', media: [jpeg, jpeg], story: { media: 1 } }), NOW)).toContain('2 to 10');
+      expect(validateNewPost(body({ media: [jpeg, video], story: { media: 1 } }), NOW)).toContain('reel');
+      expect(validateNewPost(body({ media: [video], story: { media: 0 } }), NOW)).toContain('after');
+    });
+
+    it('rejects a Story that is not the last item, or anything else in story', () => {
+      expect(validateNewPost(body({ kind: 'carousel', media: [jpeg, jpeg, jpeg], story: { media: 0 } }), NOW)).toContain('last');
+      expect(validateNewPost(body({ media: [video, video], story: { media: 1, extra: true } }), NOW)).toContain('story');
+      expect(validateNewPost(body({ media: [video, video], story: 1 }), NOW)).toContain('story');
+      expect(validateNewPost(body({ media: [video, video], story: { media: '1' } }), NOW)).toContain('story');
+      expect(typeof validateNewPost(body({ story: null }), NOW)).toBe('object');
+    });
+
+    it('needs the Story file to be a JPEG or a video', () => {
+      expect(validateNewPost(body({ media: [video, { type: 'image/png', bytes: 1 }], story: { media: 1 } }), NOW)).toContain('type');
+    });
+
+    it('reads facebook as true or false, missing meaning false', () => {
+      expect((validateNewPost(body({ facebook: undefined }), NOW) as any).facebook).toBeFalse();
+      expect(validateNewPost(body({ facebook: 'yes' }), NOW)).toContain('facebook');
+    });
+
+    it('keeps the Story file out of the feed post', () => {
+      const post = withDefaults({ media: [jpeg, jpeg, jpeg], story: 2 } as unknown as QueuedPost);
+      expect(feedIndexes(post)).toEqual([0, 1]);
+      expect(feedIndexes(withDefaults({ media: [jpeg, jpeg] } as unknown as QueuedPost))).toEqual([0, 1]);
+    });
+
+    it('shows the new fields as null on posts saved before they existed', () => {
+      const old = { id: 'x', status: 'posted', caption: 'c', media: [], share_to_feed: true } as unknown as QueuedPost;
+      const view = publicView(old, false);
+      expect(view['story_status']).toBeNull();
+      expect(view['fb_status']).toBeNull();
+      expect(view['fb_url']).toBeNull();
+    });
+
+    it('writes the success email lines', () => {
+      const post = { story_status: 'posted: 1789', fb_status: 'posted', fb_url: 'https://www.facebook.com/reel/1' } as QueuedPost;
+      expect(crosspostLines(post)).toEqual(['Story: posted: 1789', 'Facebook: posted (https://www.facebook.com/reel/1)']);
+      expect(crosspostLines({ story_status: null, fb_status: null, fb_url: null } as QueuedPost)).toEqual([]);
+    });
+  });
+
+  it('reads a video length from its movie header', () => {
+    // moov > mvhd (version 0): timescale 1000, duration 12500 = 12.5 s; a 'trak' box before it is skipped.
+    const mvhd = new Uint8Array(108);
+    const view = new DataView(mvhd.buffer);
+    view.setUint32(0, 108); mvhd.set([0x6d, 0x76, 0x68, 0x64], 4);
+    view.setUint32(20, 1000); view.setUint32(24, 12500);
+    const trak = new Uint8Array(16);
+    new DataView(trak.buffer).setUint32(0, 16); trak.set([0x74, 0x72, 0x61, 0x6b], 4);
+    const moov = new Uint8Array(8 + trak.length + mvhd.length);
+    new DataView(moov.buffer).setUint32(0, moov.length); moov.set([0x6d, 0x6f, 0x6f, 0x76], 4);
+    moov.set(trak, 8); moov.set(mvhd, 8 + trak.length);
+    expect(mp4DurationSeconds(moov)).toBe(12.5);
+    expect(mp4DurationSeconds(new Uint8Array(20))).toBeNull();
+  });
+
   it('counts hashtags', () => {
     expect(countHashtags('#SeaTemperature #WildSwimming and #Snorkelling #UKCoast')).toBe(4);
     expect(countHashtags('no tags, just a # sign')).toBe(0);
@@ -96,7 +176,9 @@ describe('server-ig-queue-utils', () => {
 
   it('leaves the caption and files out of lists', () => {
     const post = { id: 'x', caption: 'secret plans', media: [jpeg], share_to_feed: true, status: 'queued' } as unknown as QueuedPost;
-    expect(publicView(post, false)).toEqual({ id: 'x', status: 'queued' });
+    expect(publicView(post, false)).toEqual({
+      id: 'x', status: 'queued', story: null, facebook: false, story_status: null, fb_status: null, fb_url: null,
+    });
     expect(publicView(post, true)['caption']).toBe('secret plans');
   });
 

@@ -9,6 +9,10 @@
 //   GET    /api/ig-queue/posts/<id>            one post, with its caption
 //   DELETE /api/ig-queue/posts/<id>            cancel
 //
+// A post can also ask for a Story version (its own file, the last media item) and a Facebook Page
+// version (IG_QUEUE_CROSSPOST_HANDOFF.md). Both run after the feed post is out and recorded; neither
+// changes the post's status, and neither is retried.
+//
 // Every call needs Bearer IG_QUEUE_KEY. The feature is off (404) without IG_QUEUE_KEY, IG_ACCESS_TOKEN
 // and IG_ACCOUNT_ID. Posts are folders on disk (no database), in IG_QUEUE_DIR.
 //
@@ -33,13 +37,16 @@ import { hasExpectedSignature, parseContentLength, publicUrl } from './server-me
 import { mediaDropDir, mediaDropKey, publicBase } from './server-media-drop';
 import { sendAlert } from './server-mail';
 import {
-  EXTENSION_BY_TYPE, INCOMPLETE_LIFETIME_MS, KEEP_FINAL_MS, MediaType, PostStatus, QueuedPost, STATUSES, cancelOutcome,
-  describeDelay, dueState, isFinal, isVideo, isoSeconds, publicView, redact, validateNewPost,
+  EXTENSION_BY_TYPE, INCOMPLETE_LIFETIME_MS, KEEP_FINAL_MS, PostStatus, QueuedPost, STATUSES, cancelOutcome,
+  crosspostLines, describeDelay, dueState, feedIndexes, isFinal, isVideo, isoSeconds, mp4DurationSeconds, publicView,
+  redact, validateNewPost, withDefaults,
 } from './server-ig-queue-utils';
 import 'dotenv/config';
 
-// IG_GRAPH_URL is for local tests only (a fake Graph API); never set it on a server.
+// IG_GRAPH_URL and IG_RUPLOAD_URL are for local tests only (a fake Graph API); never set them on a server.
 const GRAPH = process.env['IG_GRAPH_URL'] || 'https://graph.facebook.com/v23.0';
+const RUPLOAD = process.env['IG_RUPLOAD_URL'] || 'https://rupload.facebook.com/video-upload/v23.0';
+const HOUR_MS = 60 * 60 * 1000;
 const TICK_MS = 60 * 1000;
 const SWEEP_MS = 60 * 60 * 1000;
 const POST_LOCK_STALE_MS = 60 * 1000;
@@ -75,7 +82,7 @@ const mediaPath = (post: QueuedPost, n: number) => join(postDir(post.id), `${n}.
 async function readPost(id: string): Promise<QueuedPost | null> {
   if (!UUID.test(id)) return null;
   try {
-    return JSON.parse(await readFile(join(postDir(id), 'post.json'), 'utf-8')) as QueuedPost;
+    return withDefaults(JSON.parse(await readFile(join(postDir(id), 'post.json'), 'utf-8')) as QueuedPost);
   } catch {
     return null;
   }
@@ -222,6 +229,7 @@ igQueue.post('/api/ig-queue/posts', express.json({ limit: '64kb' }), async (req,
   const post: QueuedPost = {
     id: randomUUID(), ...checked, status: 'incomplete', created_at: now, updated_at: now,
     posted_at: null, media_id: null, permalink: null, error: null, attempts: 0,
+    story_status: null, fb_status: null, fb_url: null,
   };
   try {
     await mkdir(postDir(post.id), { recursive: true });
@@ -378,9 +386,22 @@ igQueue.use('/api/ig-queue', (_req, res) => fail(res, 404, 'Not found'));
 
 class GraphError extends Error {}
 
+interface GraphOptions {
+  /** Defaults to IG_ACCESS_TOKEN; the Facebook Page token for Page calls. */
+  accessToken?: string;
+  /** Names the service in error messages. */
+  label?: 'Instagram' | 'Facebook';
+}
+
+/** Removes both tokens (the Instagram one and any Page token) from text that might be logged or stored. */
+function scrub(text: string, ...extra: string[]): string {
+  return [token(), ...extra].reduce((out, secret) => redact(out, secret), text);
+}
+
 /** A Graph API call. The token goes in the POST body or the Authorization header, never in a URL. */
-async function graph(method: 'GET' | 'POST', path: string, params: Record<string, string> = {}): Promise<any> {
-  const secret = token();
+async function graph(method: 'GET' | 'POST', path: string, params: Record<string, string> = {}, opts: GraphOptions = {}): Promise<any> {
+  const secret = opts.accessToken ?? token();
+  const label = opts.label ?? 'Instagram';
   let url = `${GRAPH}/${path}`;
   const init: RequestInit = { method, signal: AbortSignal.timeout(60_000), headers: { 'User-Agent': 'snorkelology-server/1.0' } };
   if (method === 'POST') {
@@ -393,15 +414,17 @@ async function graph(method: 'GET' | 'POST', path: string, params: Record<string
   try {
     response = await fetch(url, init);
   } catch (error) {
-    throw new GraphError(redact(`Instagram could not be reached (${(error as Error).message})`, secret));
+    throw new GraphError(scrub(`${label} could not be reached (${(error as Error).message})`, secret));
   }
   const body = await response.json().catch(() => ({}));
   if (!response.ok || body?.error) {
     const message = body?.error?.error_user_msg || body?.error?.message || `HTTP ${response.status}`;
-    throw new GraphError(redact(`Instagram: ${message}`, secret));
+    throw new GraphError(scrub(`${label}: ${message}`, secret));
   }
   return body;
 }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Polls a container until FINISHED; throws on ERROR, EXPIRED or running out of time. */
 async function waitFinished(containerId: string, video: boolean, label: string): Promise<void> {
@@ -414,17 +437,17 @@ async function waitFinished(containerId: string, video: boolean, label: string):
       throw new GraphError(`Instagram could not process ${label}: ${state.status || state.status_code}`);
     }
     if (Date.now() > deadline) throw new GraphError(`Instagram was still processing ${label} after ${video ? 15 : 3} minutes`);
-    await new Promise((r) => setTimeout(r, every));
+    await sleep(every);
   }
 }
 
-/** Puts a copy of each queued file in the media drop folder under a new name; returns their URLs. */
-async function exposeMedia(post: QueuedPost, exposed: string[]): Promise<string[]> {
+/** Puts a copy of each listed queued file in the media drop folder under a new name; returns URL by index. */
+async function exposeMedia(post: QueuedPost, indexes: number[], exposed: string[]): Promise<Map<number, string>> {
   const dir = mediaDropDir();
   await mkdir(dir, { recursive: true });
-  const urls: string[] = [];
-  for (const [n, item] of post.media.entries()) {
-    const name = `${randomUUID()}.${EXTENSION_BY_TYPE[item.type]}`;
+  const urls = new Map<number, string>();
+  for (const n of indexes) {
+    const name = `${randomUUID()}.${EXTENSION_BY_TYPE[post.media[n].type]}`;
     const target = join(dir, name);
     try {
       await link(mediaPath(post, n), target);
@@ -435,31 +458,33 @@ async function exposeMedia(post: QueuedPost, exposed: string[]): Promise<string[
     // The media drop serves files for 24 hours from their modification time: make it now.
     const now = new Date();
     await utimes(target, now, now);
-    urls.push(publicUrl(publicBase(), name));
+    urls.set(n, publicUrl(publicBase(), name));
   }
   return urls;
 }
 
-async function publishToInstagram(post: QueuedPost, urls: string[]): Promise<{ mediaId: string; permalink: string | null }> {
+/** The Instagram feed post: every item but the Story file. */
+async function publishToInstagram(post: QueuedPost, urls: Map<number, string>): Promise<{ mediaId: string; permalink: string | null }> {
   const ig = accountId();
+  const feed = feedIndexes(post);
   let creationId: string;
   if (post.kind === 'reel') {
     creationId = (await graph('POST', `${ig}/media`, {
-      media_type: 'REELS', video_url: urls[0], caption: post.caption, share_to_feed: String(post.share_to_feed),
+      media_type: 'REELS', video_url: urls.get(feed[0])!, caption: post.caption, share_to_feed: String(post.share_to_feed),
     })).id;
     await waitFinished(creationId, true, 'the reel');
   } else if (post.kind === 'image') {
-    creationId = (await graph('POST', `${ig}/media`, { image_url: urls[0], caption: post.caption })).id;
+    creationId = (await graph('POST', `${ig}/media`, { image_url: urls.get(feed[0])!, caption: post.caption })).id;
     await waitFinished(creationId, false, 'the image');
   } else {
     const children: string[] = [];
-    for (const [n, item] of post.media.entries()) {
-      const params: Record<string, string> = isVideo(item.type)
-        ? { is_carousel_item: 'true', media_type: 'VIDEO', video_url: urls[n] }
-        : { is_carousel_item: 'true', image_url: urls[n] };
+    for (const n of feed) {
+      const params: Record<string, string> = isVideo(post.media[n].type)
+        ? { is_carousel_item: 'true', media_type: 'VIDEO', video_url: urls.get(n)! }
+        : { is_carousel_item: 'true', image_url: urls.get(n)! };
       children.push((await graph('POST', `${ig}/media`, params)).id);
     }
-    for (const [n, child] of children.entries()) await waitFinished(child, isVideo(post.media[n].type), `slide ${n + 1}`);
+    for (const [i, child] of children.entries()) await waitFinished(child, isVideo(post.media[feed[i]].type), `slide ${i + 1}`);
     creationId = (await graph('POST', `${ig}/media`, { media_type: 'CAROUSEL', children: children.join(','), caption: post.caption })).id;
     await waitFinished(creationId, false, 'the carousel');
   }
@@ -481,35 +506,200 @@ async function quotaReached(): Promise<boolean> {
   return Number.isFinite(used) && Number.isFinite(total) && used >= total;
 }
 
+/** Reads a video file's 'moov' box (the movie header), wherever it is in the file; null if not found. */
+async function readMoov(path: string): Promise<Uint8Array | null> {
+  const handle = await open(path, 'r');
+  try {
+    const { size: fileSize } = await handle.stat();
+    const header = Buffer.alloc(16);
+    for (let at = 0; at + 8 <= fileSize;) {
+      await handle.read(header, 0, 16, at);
+      let size = header.readUInt32BE(0);
+      const type = header.toString('latin1', 4, 8);
+      if (size === 1) size = Number(header.readBigUInt64BE(8));
+      else if (size === 0) size = fileSize - at;
+      if (size < 8) return null;
+      if (type === 'moov') {
+        if (size > 64 * 1024 * 1024) return null;
+        const moov = Buffer.alloc(size);
+        await handle.read(moov, 0, size, at);
+        return moov;
+      }
+      at += size;
+    }
+    return null;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The Story version: its own file, after the feed post is out. Returns story_status; never throws. */
+async function publishStory(post: QueuedPost, exposed: string[]): Promise<string> {
+  try {
+    const n = post.story!;
+    const item = post.media[n];
+    if (isVideo(item.type)) {
+      const moov = await readMoov(mediaPath(post, n));
+      const seconds = moov ? mp4DurationSeconds(moov) : null;
+      if (seconds !== null && (seconds < 3 || seconds > 60)) {
+        return `failed: the Story video is ${seconds.toFixed(1)} seconds long; Stories take 3 to 60 seconds`;
+      }
+    }
+    const url = (await exposeMedia(post, [n], exposed)).get(n)!;
+    const container = (await graph('POST', `${accountId()}/media`, isVideo(item.type)
+      ? { media_type: 'STORIES', video_url: url }
+      : { media_type: 'STORIES', image_url: url })).id;
+    await waitFinished(container, isVideo(item.type), 'the Story');
+    const storyId = (await graph('POST', `${accountId()}/media_publish`, { creation_id: container })).id;
+    return `posted: ${storyId}`;
+  } catch (error) {
+    return `failed: ${scrub((error as Error).message || 'unknown error')}`;
+  }
+}
+
+// --- Facebook Page -------------------------------------------------------------------------------
+
+let pageCache: { id: string; accessToken: string; at: number } | null = null;
+let permissionCache: { granted: boolean; at: number } | null = null;
+
+/** The Facebook Page linked to the Instagram account, and its Page token (cached for an hour; never logged). */
+async function facebookPage(): Promise<{ id: string; accessToken: string }> {
+  if (pageCache && Date.now() - pageCache.at < HOUR_MS) return pageCache;
+  const accounts = await graph('GET', 'me/accounts', { fields: 'id,access_token,instagram_business_account' }, { label: 'Facebook' });
+  const page = (accounts?.data ?? []).find((p: any) => p?.instagram_business_account?.id === accountId());
+  if (!page?.id || !page?.access_token) throw new GraphError('Facebook: no Page linked to the Instagram account was found for this token');
+  pageCache = { id: String(page.id), accessToken: String(page.access_token), at: Date.now() };
+  return pageCache;
+}
+
+async function canPostToPage(): Promise<boolean> {
+  if (permissionCache && Date.now() - permissionCache.at < HOUR_MS) return permissionCache.granted;
+  const permissions = await graph('GET', 'me/permissions', {}, { label: 'Facebook' });
+  const granted = (permissions?.data ?? []).some((p: any) => p?.permission === 'pages_manage_posts' && p?.status === 'granted');
+  permissionCache = { granted, at: Date.now() };
+  return granted;
+}
+
+async function facebookPermalink(postId: string, pageToken: string): Promise<string | null> {
+  try {
+    return (await graph('GET', postId, { fields: 'permalink_url' }, { accessToken: pageToken, label: 'Facebook' })).permalink_url ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** A Facebook Reel from the exposed feed video; returns once Facebook has finished fetching it. */
+async function facebookReel(page: { id: string; accessToken: string }, videoUrl: string, caption: string): Promise<string> {
+  const fb = { accessToken: page.accessToken, label: 'Facebook' as const };
+  const videoId = String((await graph('POST', `${page.id}/video_reels`, { upload_phase: 'start' }, fb)).video_id);
+  let response: Response;
+  try {
+    response = await fetch(`${RUPLOAD}/${videoId}`, {
+      method: 'POST', signal: AbortSignal.timeout(120_000),
+      headers: { Authorization: `OAuth ${page.accessToken}`, file_url: videoUrl, 'User-Agent': 'snorkelology-server/1.0' },
+    });
+  } catch (error) {
+    throw new GraphError(scrub(`Facebook could not be reached for the video upload (${(error as Error).message})`, page.accessToken));
+  }
+  const uploaded = await response.json().catch(() => ({}));
+  if (!response.ok || uploaded?.error) {
+    throw new GraphError(scrub(`Facebook: ${uploaded?.error?.message || uploaded?.debug_info?.message || `video upload HTTP ${response.status}`}`, page.accessToken));
+  }
+  await graph('POST', `${page.id}/video_reels`, { upload_phase: 'finish', video_id: videoId, video_state: 'PUBLISHED', description: caption }, fb);
+  // Facebook fetches the video in the background: the exposed copy must stay until this says complete.
+  const deadline = Date.now() + 5 * 60 * 1000;
+  for (;;) {
+    const state = (await graph('GET', videoId, { fields: 'status' }, fb))?.status ?? {};
+    const phase = state.uploading_phase ?? {};
+    if (phase.status === 'complete') break;
+    if (phase.status === 'error' || phase.errors?.length || state.video_status === 'error') {
+      throw new GraphError(`Facebook could not take the video: ${phase.errors?.[0]?.message ?? 'upload error'}`);
+    }
+    if (Date.now() > deadline) throw new GraphError('Facebook was still fetching the video after 5 minutes');
+    await sleep(5000);
+  }
+  return `https://www.facebook.com/reel/${videoId}`;
+}
+
+/** The Facebook Page version, after the Instagram post. Returns fb_status and fb_url; never throws. */
+async function publishFacebook(post: QueuedPost, urls: Map<number, string>): Promise<{ status: string; url: string | null }> {
+  let pageToken = '';
+  try {
+    if (!(await canPostToPage())) return { status: 'skipped: the token needs the pages_manage_posts permission', url: null };
+    const page = await facebookPage();
+    pageToken = page.accessToken;
+    const fb = { accessToken: page.accessToken, label: 'Facebook' as const };
+    const feed = feedIndexes(post);
+
+    if (post.kind === 'reel') {
+      return { status: 'posted', url: await facebookReel(page, urls.get(feed[0])!, post.caption) };
+    }
+    if (post.kind === 'image') {
+      const photo = await graph('POST', `${page.id}/photos`, { url: urls.get(feed[0])!, message: post.caption }, fb);
+      return { status: 'posted', url: await facebookPermalink(String(photo.post_id ?? photo.id), page.accessToken) };
+    }
+    // Carousel: photos only (a Facebook photo post can't hold videos).
+    const photos = feed.filter((n) => !isVideo(post.media[n].type));
+    const leftOut = feed.length - photos.length;
+    if (!photos.length) return { status: "skipped: every slide is a video, and a Facebook photo post can't hold videos", url: null };
+    const ids: string[] = [];
+    for (const n of photos) {
+      ids.push(String((await graph('POST', `${page.id}/photos`, { url: urls.get(n)!, published: 'false' }, fb)).id));
+    }
+    const created = await graph('POST', `${page.id}/feed`, {
+      message: post.caption, attached_media: JSON.stringify(ids.map((id) => ({ media_fbid: id }))),
+    }, fb);
+    const note = leftOut ? ` (${leftOut} video slide${leftOut > 1 ? 's' : ''} left out: Facebook photo posts can't hold videos)` : '';
+    return { status: `posted${note}`, url: await facebookPermalink(String(created.id), page.accessToken) };
+  } catch (error) {
+    return { status: `failed: ${scrub((error as Error).message || 'unknown error', pageToken)}`, url: null };
+  }
+}
+
+// --- Recording results ---------------------------------------------------------------------------
+
 function describe(post: QueuedPost): string {
   return `${post.kind} (studio post ${post.studio_id}) scheduled for ${post.publish_at}`;
 }
 
-async function finish(post: QueuedPost, outcome: { mediaId: string; permalink: string | null } | { error: string }): Promise<void> {
-  await withPostLock(post.id, async () => {
-    const current = (await readPost(post.id)) ?? post;
-    if ('error' in outcome) {
+/** Records a post that was not published, and emails the owner. */
+async function recordFailure(post: QueuedPost, error: string): Promise<void> {
+  try {
+    await withPostLock(post.id, async () => {
+      const current = (await readPost(post.id)) ?? post;
       current.status = 'failed';
-      current.error = outcome.error;
-    } else {
-      current.status = 'posted';
-      current.media_id = outcome.mediaId;
-      current.permalink = outcome.permalink;
-      current.posted_at = isoSeconds(Date.now());
-      current.error = null;
-    }
-    await writePost(current);
-    if (current.status === 'posted') await deleteMediaFiles(current);
-  });
-  if ('error' in outcome) {
-    await sendAlert('Instagram post failed', `The scheduled ${describe(post)} was not posted.\n\n${outcome.error}\n\nIt is back as approved in the studio.`);
-  } else {
-    await sendAlert('Instagram post published', `The scheduled ${describe(post)} is on Instagram: ${outcome.permalink ?? outcome.mediaId}`);
+      current.error = error;
+      await writePost(current);
+    });
+  } catch (e) {
+    console.error('ig-queue: could not record a failure:', (e as Error).message);
   }
+  await sendAlert('Instagram post failed', `The scheduled ${describe(post)} was not posted.\n\n${error}\n\nIt is back as approved in the studio.`);
 }
 
-async function failQuietly(post: QueuedPost, error: string): Promise<void> {
-  await finish(post, { error }).catch((e) => console.error('ig-queue: could not record a failure:', (e as Error).message));
+/** Changes a saved post under its lock; returns the saved version. */
+async function updatePost(post: QueuedPost, change: (current: QueuedPost) => void): Promise<QueuedPost> {
+  return withPostLock(post.id, async () => {
+    const current = (await readPost(post.id)) ?? post;
+    change(current);
+    return writePost(current);
+  });
+}
+
+/** Saves a write with a few retries (the post's lock can be briefly busy). Logs, never throws. */
+async function saveWithRetries(post: QueuedPost, change: (current: QueuedPost) => void): Promise<QueuedPost> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await updatePost(post, change);
+    } catch (error) {
+      if (attempt >= 5) {
+        console.error('ig-queue: could not save a result:', (error as Error).message);
+        change(post);
+        return post;
+      }
+      await sleep(1000 * attempt);
+    }
+  }
 }
 
 /** Publishes one due post, start to finish. */
@@ -526,25 +716,63 @@ async function publishOne(post: QueuedPost): Promise<void> {
 
   const lateness = Date.now() - Date.parse(claimed.publish_at);
   if (dueState(claimed.publish_at, Date.now()) === 'too-late') {
-    await failQuietly(claimed, `missed its time by ${describeDelay(lateness)}; not posted`);
+    await recordFailure(claimed, `missed its time by ${describeDelay(lateness)}; not posted`);
     return;
   }
   if (!mediaDropKey()) {
-    await failQuietly(claimed, 'the media drop is switched off on the server (MEDIA_DROP_KEY), so Instagram could not fetch the files');
+    await recordFailure(claimed, 'the media drop is switched off on the server (MEDIA_DROP_KEY), so Instagram could not fetch the files');
     return;
   }
 
   const exposed: string[] = [];
   try {
-    if (await quotaReached()) {
-      await failQuietly(claimed, "Instagram's daily publishing limit is reached; not posted");
+    // 1. The Instagram feed post. Only a failure here makes the post 'failed'.
+    let urls: Map<number, string>;
+    let published: { mediaId: string; permalink: string | null };
+    try {
+      if (await quotaReached()) {
+        await recordFailure(claimed, "Instagram's daily publishing limit is reached; not posted");
+        return;
+      }
+      urls = await exposeMedia(claimed, feedIndexes(claimed), exposed);
+      published = await publishToInstagram(claimed, urls);
+    } catch (error) {
+      await recordFailure(claimed, scrub((error as Error).message || 'unknown error'));
       return;
     }
-    const urls = await exposeMedia(claimed, exposed);
-    const result = await publishToInstagram(claimed, urls);
-    await finish(claimed, result);
-  } catch (error) {
-    await failQuietly(claimed, redact((error as Error).message || 'unknown error', token()));
+
+    // 2. It's out: record that before anything else, so nothing later can make it look unposted.
+    let saved = await saveWithRetries(claimed, (current) => {
+      current.status = 'posted';
+      current.media_id = published.mediaId;
+      current.permalink = published.permalink;
+      current.posted_at = isoSeconds(Date.now());
+      current.error = null;
+    });
+
+    // 3. The Story, then the Facebook Page. Neither changes the status, and neither is retried.
+    const storyStatus = saved.story !== null ? await publishStory(saved, exposed) : null;
+    const facebook = saved.facebook ? await publishFacebook(saved, urls) : null;
+    if (storyStatus !== null || facebook !== null) {
+      saved = await saveWithRetries(saved, (current) => {
+        current.story_status = storyStatus;
+        current.fb_status = facebook?.status ?? null;
+        current.fb_url = facebook?.url ?? null;
+      });
+    }
+    await deleteMediaFiles(saved);
+
+    // 4. Emails: one on success, with the Story and Facebook lines, and one more if either failed.
+    const extra = crosspostLines(saved);
+    await sendAlert('Instagram post published',
+      [`The scheduled ${describe(saved)} is on Instagram: ${saved.permalink ?? saved.media_id}`, ...extra].join('\n'));
+    const failed = [storyStatus?.startsWith('failed') ? `Story: ${storyStatus}` : null,
+      facebook?.status.startsWith('failed') ? `Facebook: ${facebook.status}` : null].filter(Boolean);
+    if (failed.length) {
+      await sendAlert('Story or Facebook version failed',
+        [`The scheduled ${describe(saved)} is on Instagram (${saved.permalink ?? saved.media_id}), but:`, ...failed,
+          '', 'These are not retried. Post them by hand if you want them.'].join('\n'));
+    }
   } finally {
     await Promise.all(exposed.map((path) => unlink(path).catch(() => undefined)));
   }
@@ -565,7 +793,7 @@ async function tick(): Promise<void> {
     const posts = await allPosts();
     // Holding the lock means no one else is publishing: anything still 'publishing' was interrupted.
     for (const post of posts.filter((p) => p.status === 'publishing')) {
-      await failQuietly(post, 'interrupted while posting: check Instagram before scheduling it again');
+      await recordFailure(post, 'interrupted while posting: check Instagram before scheduling it again');
     }
     const due = posts.filter((p) => p.status === 'queued' && dueState(p.publish_at, Date.now()) !== 'waiting')
       .sort((a, b) => a.publish_at.localeCompare(b.publish_at));

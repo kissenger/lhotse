@@ -109,6 +109,26 @@ async function main() {
   }
   check((await call('GET', `/posts/${id}`)).data.status === 'cancelled', 'read after cancel: cancelled');
 
+  // Story and Facebook versions: a far-future carousel with its Story image last. Create, upload, ready,
+  // read (the new fields are null until published), cancel.
+  check((await create({ story: { media: 0 } })).status === 400, 'a Story that is not the last item: 400');
+  check((await create({ story: { media: 1, extra: 1 } })).status === 400, 'anything else in story: 400');
+  const withStory = await create({
+    media: [{ type: 'image/jpeg', bytes: JPEG.length }, { type: 'image/jpeg', bytes: JPEG.length }, { type: 'image/jpeg', bytes: JPEG.length }],
+    story: { media: 2 }, facebook: true,
+  });
+  check(withStory.status === 201, `create with story and facebook: 201 (got ${withStory.status} ${JSON.stringify(withStory.data)})`);
+  const sid = withStory.data.id;
+  for (const n of [0, 1, 2]) await call('PUT', `/posts/${sid}/media/${n}`, { body: JPEG, type: 'image/jpeg' });
+  const storyReady = await call('POST', `/posts/${sid}/ready`, { json: {} });
+  check(storyReady.status === 200 && storyReady.data.status === 'queued', 'ready with the Story file: 200 queued');
+  const storyRead = await call('GET', `/posts/${sid}`);
+  check(storyRead.data.story === 2 && storyRead.data.facebook === true, 'read: story 2, facebook true');
+  check(storyRead.data.story_status === null && storyRead.data.fb_status === null && storyRead.data.fb_url === null, 'read: story_status, fb_status and fb_url are null');
+  const storyListed = (await call('GET', '/posts?status=queued')).data.find((p) => p.id === sid);
+  check(!!storyListed && 'story_status' in storyListed && 'fb_status' in storyListed && 'fb_url' in storyListed, 'list: has the three new fields');
+  check((await call('DELETE', `/posts/${sid}`)).data.status === 'cancelled', 'cancel the Story post: cancelled');
+
   console.log(failures ? `${failures} check(s) failed` : 'All checks passed');
   process.exit(failures ? 1 : 0);
 }

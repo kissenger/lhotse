@@ -38,6 +38,14 @@ export interface QueuedPost {
   permalink: string | null;
   error: string | null;
   attempts: number;
+  /** Index of the Story file in media (always the last item), or null for no Story. */
+  story: number | null;
+  facebook: boolean;
+  /** "posted: <id>" or "failed: <reason>"; null until published, or if not asked for. */
+  story_status: string | null;
+  /** "posted", "skipped: ..." or "failed: ..."; null until published, or if not asked for. */
+  fb_status: string | null;
+  fb_url: string | null;
 }
 
 export interface NewPost {
@@ -47,6 +55,8 @@ export interface NewPost {
   publish_at: string;
   media: MediaItem[];
   share_to_feed: boolean;
+  story: number | null;
+  facebook: boolean;
 }
 
 export function isVideo(type: MediaType): boolean {
@@ -105,11 +115,32 @@ export function validateNewPost(body: unknown, nowMs: number): NewPost | string 
     if (bytes > MAX_ITEM_BYTES) return `media ${n}: over 95 MB`;
     items.push({ type, bytes });
   }
-  if (kind === 'reel' && (items.length !== 1 || !isVideo(items[0].type))) return 'a reel needs exactly one video';
-  if (kind === 'image' && (items.length !== 1 || items[0].type !== 'image/jpeg')) return 'an image post needs exactly one JPEG';
-  if (kind === 'carousel' && (items.length < 2 || items.length > 10)) return 'a carousel needs 2 to 10 items';
+  // The Story file, if any, is the last item and not part of the feed post.
+  const storyField = b['story'] ?? null;
+  let story: number | null = null;
+  if (storyField !== null) {
+    if (typeof storyField !== 'object' || Array.isArray(storyField)) return 'story must be null or {"media": n}';
+    const keys = Object.keys(storyField as object);
+    const n = (storyField as Record<string, unknown>)['media'];
+    if (keys.length !== 1 || keys[0] !== 'media' || typeof n !== 'number' || !Number.isInteger(n)) {
+      return 'story must be null or {"media": n}';
+    }
+    if (n !== items.length - 1) return 'story.media must be the last item in media';
+    if (items.length < 2) return 'the Story file comes after the post\'s own media';
+    story = n;
+  }
+  const facebook = b['facebook'] ?? false;
+  if (typeof facebook !== 'boolean') return 'facebook must be true or false';
 
-  return { studio_id: studioId as number | string, kind, caption, publish_at: isoSeconds(publishMs), media: items, share_to_feed: shareToFeed };
+  const feed = story === null ? items : items.slice(0, -1);
+  if (kind === 'reel' && (feed.length !== 1 || !isVideo(feed[0].type))) return 'a reel needs exactly one video';
+  if (kind === 'image' && (feed.length !== 1 || feed[0].type !== 'image/jpeg')) return 'an image post needs exactly one JPEG';
+  if (kind === 'carousel' && (feed.length < 2 || feed.length > 10)) return 'a carousel needs 2 to 10 items';
+
+  return {
+    studio_id: studioId as number | string, kind, caption, publish_at: isoSeconds(publishMs), media: items,
+    share_to_feed: shareToFeed, story, facebook,
+  };
 }
 
 export function isFinal(status: PostStatus): boolean {
@@ -124,10 +155,60 @@ export function cancelOutcome(status: PostStatus): 'cancel' | 'already-final' | 
   return 'already-final';
 }
 
+/** Fills in fields that posts saved before the Story and Facebook versions existed don't have. */
+export function withDefaults(post: QueuedPost): QueuedPost {
+  return {
+    ...post,
+    story: post.story ?? null,
+    facebook: post.facebook ?? false,
+    story_status: post.story_status ?? null,
+    fb_status: post.fb_status ?? null,
+    fb_url: post.fb_url ?? null,
+  };
+}
+
+/** Indexes of the feed post's own media: everything but the Story file. */
+export function feedIndexes(post: QueuedPost): number[] {
+  return post.media.map((_, n) => n).filter((n) => n !== post.story);
+}
+
 /** The post as the API shows it: without the caption and files in lists. */
 export function publicView(post: QueuedPost, withCaption: boolean): Record<string, unknown> {
-  const { caption, media, share_to_feed, ...rest } = post;
+  const { caption, media, share_to_feed, ...rest } = withDefaults(post);
   return withCaption ? { ...rest, caption, share_to_feed, media } : rest;
+}
+
+/**
+ * The length of an MP4 or QuickTime video in seconds, from its movie header ('mvhd' inside 'moov');
+ * null if it can't be read. Takes the bytes of the moov box, header included.
+ */
+export function mp4DurationSeconds(moov: Uint8Array): number | null {
+  const view = new DataView(moov.buffer, moov.byteOffset, moov.byteLength);
+  const type = (at: number) => String.fromCharCode(moov[at], moov[at + 1], moov[at + 2], moov[at + 3]);
+  if (moov.length < 16 || type(4) !== 'moov') return null;
+  for (let at = 8; at + 8 <= moov.length;) {
+    let size = view.getUint32(at);
+    let header = 8;
+    if (size === 1 && at + 16 <= moov.length) { size = Number(view.getBigUint64(at + 8)); header = 16; }
+    if (size < header || at + size > moov.length) return null;
+    if (type(at + 4) === 'mvhd') {
+      const body = at + header;
+      const version = moov[body];
+      const timescale = version === 1 ? view.getUint32(body + 20) : view.getUint32(body + 12);
+      const duration = version === 1 ? Number(view.getBigUint64(body + 24)) : view.getUint32(body + 16);
+      return timescale ? duration / timescale : null;
+    }
+    at += size;
+  }
+  return null;
+}
+
+/** The lines the success email adds for the Story and Facebook versions. */
+export function crosspostLines(post: QueuedPost): string[] {
+  const lines: string[] = [];
+  if (post.story_status) lines.push(`Story: ${post.story_status}`);
+  if (post.fb_status) lines.push(`Facebook: ${post.fb_status}${post.fb_url ? ` (${post.fb_url})` : ''}`);
+  return lines;
 }
 
 /** Whether a queued post is due, and if so whether it is too late to post. */
